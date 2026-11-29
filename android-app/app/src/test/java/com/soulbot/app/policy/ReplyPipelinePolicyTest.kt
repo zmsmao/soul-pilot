@@ -171,6 +171,14 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun writerReviewerAndRepairHintShareTheSameHardCharacterLimit() {
+        val expected = "每条最多 " + ReplyPipelinePolicy.MAX_MESSAGE_CODE_POINTS + " 个 Unicode 字符"
+        assertTrue(ReplyPipelinePolicy.replyOutputInstructions().contains(expected))
+        assertTrue(ReplyPipelinePolicy.reviewInstructions().contains(expected))
+        assertTrue(ReplyPipelinePolicy.replyOutputCorrection().contains(expected))
+    }
+
+    @Test
     fun reviewerRewritesStructuredShortMessages() {
         val rewrite = ReplyPipelinePolicy.parseReview(
             """{"decision":"rewrite","issues":["TOO_LONG"],"final_messages":["这点确实挺有意思","你平时也会吗😂"]}""",
