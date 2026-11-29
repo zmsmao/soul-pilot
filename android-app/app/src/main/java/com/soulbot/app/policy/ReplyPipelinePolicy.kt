@@ -36,7 +36,7 @@ data class ReplyReview(
     val issues: List<String> = emptyList(),
     val finalMessages: List<String> = emptyList(),
 ) {
-    val finalReply: String? get() = finalMessages.takeIf { it.isNotEmpty() }?.joinToString("\\n")
+    val finalReply: String? get() = finalMessages.takeIf { it.isNotEmpty() }?.joinToString("\n")
 }
 
 /** Chooses a low-cost generation pipeline based on observable conversation signals. */
@@ -106,7 +106,7 @@ object ReplyPipelinePolicy {
         只输出 JSON，不要 Markdown、不要解释、不要输出隐藏思维过程：
         {"decision":"pass|rewrite|skip","issues":["问题代码"],"final_messages":["短句一","短句二"]}
         审核是否接住最新消息和前文、准确回答问题、把推测当事实、情绪误判、语气是否自然、是否过度正式/机械追问/突然换题、关系推进是否匹配互动；同时检查每条是否短小、是否有不必要的拆句。
-        自然且匹配则 pass；需要修正则 rewrite 并给完整最终文本。只有明确要求停止联系、明确拒绝继续互动或回复会越过清晰边界时才 skip；不要因短答、沉默、普通收尾或关系信号不明显而跳过。
+        自然且匹配则 pass；需要修正则 rewrite 并给完整的 final_messages 数组。只有明确要求停止联系、明确拒绝继续互动或回复会越过清晰边界时才 skip；不要因短答、沉默、普通收尾或关系信号不明显而跳过。
         可保留自然的轻度调侃、接梗和双方都接受的暧昧；假性时间框架与 Push-Pull 是允许选择的策略，不应被审核器一律删除或改写成保守客服语气。轻度假性时间框架（如短暂打招呼、朋友还在等、在互动高点先结束）不等同于虚构重大现实经历；判断是否适合，重点看语境、表达强度和互动反馈。不要把一次轻量框架扩写成复杂虚构行程、身份或承诺，也不要用时间压力逼迫对方回复、表态或透露隐私。策略按场景选择，不是每轮必用。
         不虚构共同经历、工作、具体行程、其他追求者或已经发生的线下安排；上面列明的轻量时间框架是例外，不要把它等同于杜撰具体行程。修订时不要默认改成慢热、保守或客服语气。
         issues 使用短代码，例如 MISSED_QUESTION、CONTEXT_MISMATCH、UNSUPPORTED_FACT、TONE_MISMATCH、TOO_FORMAL、TOO_MANY_QUESTIONS、OVERPUSH、UNNATURAL_TECHNIQUE。
@@ -145,7 +145,7 @@ object ReplyPipelinePolicy {
     fun replyMessagesValidationError(messages: List<String>): String? = when {
         messages.size !in 1..MAX_REPLY_MESSAGES -> "短消息数量必须为 1 到 $MAX_REPLY_MESSAGES 条"
         messages.any(String::isBlank) -> "短消息不能为空"
-        messages.any { it.contains('\\n') || it.contains('\\r') } -> "每条消息只能占一个气泡"
+        messages.any { it.contains('\n') || it.contains('\r') } -> "每条消息只能占一个气泡"
         messages.any { it.codePointCount(0, it.length) > MAX_MESSAGE_CODE_POINTS } ->
             "单条短消息超过 $MAX_MESSAGE_CODE_POINTS 个字符"
         messages.map { it.lowercase().filter(Char::isLetterOrDigit) }.distinct().size != messages.size ->
