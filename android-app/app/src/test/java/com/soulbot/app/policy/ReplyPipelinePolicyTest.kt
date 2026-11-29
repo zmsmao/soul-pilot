@@ -141,16 +141,16 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
-    fun exactlySixteenUnicodeCodePointsAreAllowedIncludingEmoji() {
+    fun exactlyTwelveUnicodeCodePointsAreAllowedIncludingEmoji() {
         assertEquals(
-            listOf("123456789012345😂"),
+            listOf("12345678901😂"),
             ReplyPipelinePolicy.parseReplyMessages(
-                """{"messages":["123456789012345😂"]}""",
+                """{"messages":["12345678901😂"]}""",
             ),
         )
         assertNull(
             ReplyPipelinePolicy.parseReplyMessages(
-                """{"messages":["1234567890123456😂"]}""",
+                """{"messages":["123456789012😂"]}""",
             ),
         )
     }
@@ -160,7 +160,7 @@ class ReplyPipelinePolicyTest {
         assertEquals(null, ReplyPipelinePolicy.replyMessagesValidationError(listOf("刚看到😂")))
         assertTrue(
             ReplyPipelinePolicy.replyMessagesValidationError(
-                listOf("123456789012345678901"),
+                listOf("1234567890123"),
             )!!.contains("超过"),
         )
         assertTrue(
