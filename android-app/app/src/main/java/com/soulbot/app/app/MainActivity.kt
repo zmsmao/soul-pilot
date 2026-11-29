@@ -388,6 +388,7 @@ class MainActivity : AppCompatActivity() {
                 ContactTaskOutcome.SENT -> MessageQueueState.SENT
                 ContactTaskOutcome.NO_REPLY -> MessageQueueState.NO_REPLY_REQUIRED
                 ContactTaskOutcome.MANUAL -> MessageQueueState.HANDLED_MANUALLY
+                ContactTaskOutcome.FAILED -> MessageQueueState.DEAD_LETTER
                 null -> MessageQueueState.HANDLED_MANUALLY
             }
         }
@@ -400,6 +401,7 @@ class MainActivity : AppCompatActivity() {
                 ContactTaskOutcome.SENT -> "本轮已成功回复"
                 ContactTaskOutcome.NO_REPLY -> "AI 判断本轮无需回复"
                 ContactTaskOutcome.MANUAL -> "已人工标记处理"
+                ContactTaskOutcome.FAILED -> "自动重入一次仍失败 · 需要检查"
                 null -> "本轮已处理"
             }
         }
@@ -428,6 +430,7 @@ class MainActivity : AppCompatActivity() {
                 ContactTaskOutcome.SENT -> "本轮回复已确认发送"
                 ContactTaskOutcome.NO_REPLY -> "AI 判断本轮无需回复"
                 ContactTaskOutcome.MANUAL -> "已人工标记处理"
+                ContactTaskOutcome.FAILED -> "自动重入一次仍失败，已停止自动处理。检查最近错误后，可手动重新入队。"
                 null -> "本轮已处理"
             }
         }
@@ -477,6 +480,17 @@ class MainActivity : AppCompatActivity() {
                     renderInbox()
                 }
                 dialog.setNegativeButton("关闭", null)
+            }
+            ContactTaskState.DONE -> {
+                if (task.outcome == ContactTaskOutcome.FAILED) {
+                    dialog.setPositiveButton("手动重新入队") { _, _ ->
+                        contactTaskQueue.retryFailedNow(task.contactKey)
+                        renderInbox()
+                    }
+                    dialog.setNegativeButton("关闭", null)
+                } else {
+                    dialog.setPositiveButton("关闭", null)
+                }
             }
             ContactTaskState.PENDING -> {
                 dialog.setPositiveButton("标记人工已处理") { _, _ ->
