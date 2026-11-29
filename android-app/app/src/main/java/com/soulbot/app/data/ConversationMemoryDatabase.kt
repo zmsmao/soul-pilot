@@ -319,6 +319,116 @@ class ConversationMemoryDatabase(context: Context) :
         return result
     }
 
+    /** Persist a complete outgoing message batch before the first bubble is sent. */
+    internal fun reserveReplyBatch(
+        batchKey: String,
+        threadId: String,
+        scene: ReplyScene,
+        eventAnchor: String,
+        messages: List<String>,
+    ): PendingReplyBatch? {
+        if (batchKey.isBlank() || threadId.isBlank() || messages.isEmpty()) return null
+        val db = writableDatabase
+        val encoded = JSONArray().apply { messages.forEach { put(it) } }.toString()
+        var result: PendingReplyBatch? = null
+        db.beginTransaction()
+        try {
+            db.rawQuery(
+                "SELECT event_anchor, messages_json, state FROM send_batches WHERE batch_key=? LIMIT 1",
+                arrayOf(batchKey),
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    result = PendingReplyBatch(
+                        batchKey = batchKey,
+                        threadId = threadId,
+                        scene = scene.name,
+                        eventAnchor = cursor.getString(0),
+                        messages = decodeReplyBatchMessages(cursor.getString(1)),
+                        state = cursor.getString(2),
+                    )
+                }
+            }
+            if (result == null) {
+                db.insertOrThrow("send_batches", null, ContentValues().apply {
+                    put("batch_key", batchKey)
+                    put("thread_id", threadId)
+                    put("scene", scene.name)
+                    put("event_anchor", eventAnchor)
+                    put("messages_json", encoded)
+                    put("part_count", messages.size)
+                    put("state", "PENDING")
+                    put("updated_at", System.currentTimeMillis())
+                })
+                result = PendingReplyBatch(batchKey, threadId, scene.name, eventAnchor, messages, "PENDING")
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return result
+    }
+
+    fun pendingReplyBatch(threadId: String, scene: ReplyScene): PendingReplyBatch? {
+        if (threadId.isBlank()) return null
+        return readableDatabase.rawQuery(
+            "SELECT batch_key, event_anchor, messages_json, state FROM send_batches " +
+                "WHERE thread_id=? AND scene=? AND state='PENDING' ORDER BY updated_at DESC LIMIT 1",
+            arrayOf(threadId, scene.name),
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else PendingReplyBatch(
+                batchKey = cursor.getString(0),
+                threadId = threadId,
+                scene = scene.name,
+                eventAnchor = cursor.getString(1),
+                messages = decodeReplyBatchMessages(cursor.getString(2)),
+                state = cursor.getString(3),
+            )
+        }
+    }
+
+    fun cancelPendingReplyBatch(threadId: String, scene: ReplyScene, eventAnchor: String) {
+        if (threadId.isBlank() || eventAnchor.isBlank()) return
+        writableDatabase.update(
+            "send_batches",
+            ContentValues().apply { put("state", "CANCELLED"); put("updated_at", System.currentTimeMillis()) },
+            "thread_id=? AND scene=? AND event_anchor=? AND state='PENDING'",
+            arrayOf(threadId, scene.name, eventAnchor),
+        )
+    }
+
+    fun markReplyBatchCompleted(batchKey: String) {
+        if (batchKey.isBlank()) return
+        writableDatabase.update(
+            "send_batches",
+            ContentValues().apply { put("state", "COMPLETED"); put("updated_at", System.currentTimeMillis()) },
+            "batch_key=?",
+            arrayOf(batchKey),
+        )
+    }
+
+    private fun decodeReplyBatchMessages(encoded: String): List<String> = runCatching {
+        val array = JSONArray(encoded)
+        buildList {
+            for (index in 0 until array.length()) {
+                array.optString(index).trim().takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    /** Update the per-bubble baseline immediately before its send click. */
+    fun updateSendAttemptBaseline(sendKey: String, outgoingBaseline: Int) {
+        if (sendKey.isBlank()) return
+        writableDatabase.update(
+            "send_attempts",
+            ContentValues().apply {
+                put("outgoing_baseline", outgoingBaseline.coerceAtLeast(0))
+                put("updated_at", System.currentTimeMillis())
+            },
+            "send_key=? AND state='PREPARED'",
+            arrayOf(sendKey),
+        )
+    }
+
     /** Event-level ledger view: handles partial overlap when later messages arrive after restart. */
     fun confirmedMessageKeys(threadId: String): Set<String> {
         val scope = cleanThreadId(threadId) ?: return emptySet()
