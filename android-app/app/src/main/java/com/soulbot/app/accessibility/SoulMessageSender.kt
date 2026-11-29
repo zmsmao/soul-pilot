@@ -111,6 +111,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                 bodyHash = ConversationIdentity.digest(host.normalizeReply(piece)),
                 eventAnchor = eventAnchor,
                 outgoingBaseline = host.outgoingMessageCount(),
+                bodyOccurrenceBaseline = host.outgoingOccurrenceCount(piece),
                 batchKey = batchKey.orEmpty(),
                 partIndex = index,
                 partCount = pieces.size,
@@ -136,7 +137,9 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                         continue
                     }
                     SendAttemptDisposition.UNCERTAIN -> {
-                        if (host.outgoingMessageCount() > reservation.outgoingBaseline) {
+                        if (reservation.bodyOccurrenceBaseline >= 0 &&
+                            host.outgoingOccurrenceCount(piece) > reservation.bodyOccurrenceBaseline
+                        ) {
                             host.memoryDatabase?.markSendAttemptConfirmed(durablePartKey)
                             continue
                         }
@@ -149,6 +152,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                         host.memoryDatabase?.updateSendAttemptBaseline(
                             durablePartKey,
                             host.outgoingMessageCount(),
+                            host.outgoingOccurrenceCount(piece),
                         )
                     }
                 }
