@@ -326,6 +326,7 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             val eventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
 
             val generationResult = host.generateValidatedChatReply(name, thread, new)
+            val generatedMessages = (generationResult as? ChatReplyGenerationResult.ReadyToSend)?.messages
             val reply = when (generationResult) {
                 is ChatReplyGenerationResult.ReadyToSend -> generationResult.text
                 is ChatReplyGenerationResult.NoReplyRequired -> {
@@ -372,10 +373,14 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 return false
             }
             run {
-                val normalized = host.normalizeReply(reply)
-                val repeated = thread.filter { it.first == "out" }
+                val outgoingNormalized = thread.filter { it.first == "out" }
                     .map { host.normalizeReply(it.second) }
-                    .any { it.isNotEmpty() && it == normalized }
+                    .filter(String::isNotEmpty)
+                val repeated = generatedMessages.orEmpty().isNotEmpty() &&
+                    generatedMessages.orEmpty().all { message ->
+                        val normalized = host.normalizeReply(message)
+                        normalized.isNotEmpty() && normalized in outgoingNormalized
+                    }
                 if (repeated) {
                     seen.markSuppressedEvents(host.memoryThreadId(name), newEvents)
                     RuntimeLog.record(host.context, "conversation reply aborted; reason=duplicate_output")
@@ -411,7 +416,7 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             if (sent) {
                 RuntimeLog.record(host.context, "conversation reply confirmed; unseenMessages=${new.size}")
                 seen.markSeenEvents(host.memoryThreadId(name), newEvents)
-                host.recordAutomatedInteraction(name, new, reply)
+                host.recordAutomatedInteraction(name, new, generatedMessages.orEmpty())
                 host.recordHistory(name, incoming.last().second, reply)
                 host.gotoChatList()
                 return true
