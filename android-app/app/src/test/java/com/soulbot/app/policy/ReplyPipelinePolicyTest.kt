@@ -141,6 +141,21 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun exactlyTwentyUnicodeCodePointsAreAllowedIncludingEmoji() {
+        assertEquals(
+            listOf("1234567890123456789😂"),
+            ReplyPipelinePolicy.parseReplyMessages(
+                """{"messages":["1234567890123456789😂"]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReplyMessages(
+                """{"messages":["12345678901234567890😂"]}""",
+            ),
+        )
+    }
+
+    @Test
     fun replyMessageValidatorCountsUnicodeCodePointsAndRejectsMultilineBubbles() {
         assertEquals(null, ReplyPipelinePolicy.replyMessagesValidationError(listOf("刚看到😂")))
         assertTrue(
