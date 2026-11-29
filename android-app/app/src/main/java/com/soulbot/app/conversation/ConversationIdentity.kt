@@ -79,6 +79,15 @@ internal object ConversationIdentity {
     ): String? = messageKeys.takeIf { it.isNotEmpty() }
         ?.let { sendKey(threadId, scene, it, body) }
 
+    /** Stable identity for the complete short-message batch belonging to one incoming event set. */
+    fun replyBatchKey(threadId: String, scene: String, messageKeys: List<String>): String? =
+        messageKeys.takeIf { it.isNotEmpty() }?.let { keys ->
+            digest(listOf("reply-batch", threadId, scene, keys.joinToString(",")).joinToString("\u0000"))
+        }
+
+    /** Stable per-bubble key; each bubble can be confirmed or resumed independently. */
+    fun replySendPartKey(batchKey: String, partIndex: Int): String =
+        digest(listOf("reply-batch-part", batchKey, partIndex.coerceAtLeast(0).toString()).joinToString("\u0000"))
     fun messageKey(
         threadId: String,
         nativeMessageId: String?,
