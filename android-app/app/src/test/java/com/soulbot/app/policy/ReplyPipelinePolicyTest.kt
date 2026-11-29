@@ -130,7 +130,7 @@ class ReplyPipelinePolicyTest {
         )
         assertNull(
             ReplyPipelinePolicy.parseReplyMessages(
-                """{"messages":["这句话明显超过二十个字符需要被硬性拒绝"]}""",
+                """{"messages":["超长句子超长句子超长句子超长句子超长句子超长句子"]}""",
             ),
         )
         assertNull(
@@ -178,7 +178,7 @@ class ReplyPipelinePolicyTest {
         assertEquals(listOf("这点确实挺有意思", "你平时也会吗😂"), rewrite?.finalMessages)
         assertNull(
             ReplyPipelinePolicy.parseReview(
-                """{"decision":"rewrite","issues":["TOO_LONG"],"final_messages":["这条消息也明显超过二十个字符了需要拒绝"]}""",
+                """{"decision":"rewrite","issues":["TOO_LONG"],"final_messages":["超长句子超长句子超长句子超长句子超长句子超长句子"]}""",
             ),
         )
     }
