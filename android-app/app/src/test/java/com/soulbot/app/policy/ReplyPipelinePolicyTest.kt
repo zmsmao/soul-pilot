@@ -141,7 +141,7 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
-    fun exactlyTwentyUnicodeCodePointsAreAllowedIncludingEmoji() {
+    fun exactlySixteenUnicodeCodePointsAreAllowedIncludingEmoji() {
         assertEquals(
             listOf("123456789012345😂"),
             ReplyPipelinePolicy.parseReplyMessages(
