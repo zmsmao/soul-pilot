@@ -1,6 +1,7 @@
 package com.soulbot.app.policy
 
 import com.soulbot.app.conversation.ChatReplyGenerationResult
+import com.soulbot.app.conversation.ReplyNaturalness
 
 enum class ReplyGenerationDepth { SINGLE, REVIEW, ANALYZE_AND_REVIEW }
 enum class ReplyReviewDecision { PASS, REWRITE, SKIP }
@@ -33,14 +34,18 @@ data class ReplyIntentAnalysis(
 data class ReplyReview(
     val decision: ReplyReviewDecision,
     val issues: List<String> = emptyList(),
-    val finalReply: String? = null,
-)
+    val finalMessages: List<String> = emptyList(),
+) {
+    val finalReply: String? get() = finalMessages.takeIf { it.isNotEmpty() }?.joinToString("\\n")
+}
 
 /** Chooses a low-cost generation pipeline based on observable conversation signals. */
 object ReplyPipelinePolicy {
     const val ANALYZER_BUDGET_MS = 15_000L
     const val WRITER_BUDGET_MS = 35_000L
     const val REVIEWER_BUDGET_MS = 25_000L
+    const val MAX_REPLY_MESSAGES = 5
+    const val MAX_MESSAGE_CODE_POINTS = 20
 
     fun stageDeadline(
         nowElapsedMs: Long,
@@ -88,11 +93,19 @@ object ReplyPipelinePolicy {
         JSON 示例：{"intent":"询问工作","emotion":"neutral","context_anchor":"","reply_goal":"自然回答","reply_action":"answer","relationship_signal":"none","signal_confidence":0.1,"facts_to_use":[]}
     """.trimIndent()
 
+    fun replyOutputInstructions(): String = """
+        最终回复必须采用短消息数组，不输出长段落。只输出一个 JSON 对象：{"messages":["短句一","短句二"]}。
+        messages 必须有 1 到 5 条，每条都是一个独立聊天气泡；每条最多 20 个 Unicode 字符（标点和表情也计入），绝不能超长。
+        通常一条约 6 到 14 个字符；够短就停，不要为了凑数量补话。每个气泡只表达一个小意思，避免把解释、总结、转折和追问塞进同一条。
+        可在合适时使用一个常见表情符号，如 😂 😅 🙂 🤣 🥹 🤔 🙃；不必每条都带，更不能连续堆表情。
+        不要使用编号、角色标签、引号、Markdown 或 JSON 以外的说明。若一条短句表达不完，拆成 2 到 5 条自然接续的短气泡；没有必要就只发 1 条。
+    """.trimIndent()
+
     fun reviewInstructions(): String = """
-        你是独立的聊天回复审核与修订器。你会看到完整近期对话、候选回复和可选结构化摘要。
+        你是独立的聊天回复审核与修订器。你会看到完整近期对话、候选短消息数组和可选结构化摘要。
         只输出 JSON，不要 Markdown、不要解释、不要输出隐藏思维过程：
-        {"decision":"pass|rewrite|skip","issues":["问题代码"],"final_reply":"最终可直接发送的正文"}
-        审核是否接住最新消息和前文、准确回答问题、把推测当事实、情绪误判、语气是否自然、是否过度正式/过长/机械追问/突然换题、关系推进是否匹配互动。
+        {"decision":"pass|rewrite|skip","issues":["问题代码"],"final_messages":["短句一","短句二"]}
+        审核是否接住最新消息和前文、准确回答问题、把推测当事实、情绪误判、语气是否自然、是否过度正式/机械追问/突然换题、关系推进是否匹配互动；同时检查每条是否短小、是否有不必要的拆句。
         自然且匹配则 pass；需要修正则 rewrite 并给完整最终文本。只有明确要求停止联系、明确拒绝继续互动或回复会越过清晰边界时才 skip；不要因短答、沉默、普通收尾或关系信号不明显而跳过。
         可保留自然的轻度调侃、接梗和双方都接受的暧昧；假性时间框架与 Push-Pull 是允许选择的策略，不应被审核器一律删除或改写成保守客服语气。轻度假性时间框架（如短暂打招呼、朋友还在等、在互动高点先结束）不等同于虚构重大现实经历；判断是否适合，重点看语境、表达强度和互动反馈。不要把一次轻量框架扩写成复杂虚构行程、身份或承诺，也不要用时间压力逼迫对方回复、表态或透露隐私。策略按场景选择，不是每轮必用。
         不虚构共同经历、工作、具体行程、其他追求者或已经发生的线下安排；上面列明的轻量时间框架是例外，不要把它等同于杜撰具体行程。修订时不要默认改成慢热、保守或客服语气。
@@ -120,6 +133,26 @@ object ReplyPipelinePolicy {
         )
     }
 
+    /** Parse and hard-validate the model's 1-5 short-message output contract. */
+    fun parseReplyMessages(raw: String?): List<String>? {
+        val json = extractJson(raw) ?: return null
+        val values = json["messages"] as? List<*> ?: return null
+        if (values.any { it !is String }) return null
+        val messages = values.map { ReplyNaturalness.sanitize(it as String).trim() }
+        return messages.takeIf { replyMessagesValidationError(it) == null }
+    }
+
+    fun replyMessagesValidationError(messages: List<String>): String? = when {
+        messages.size !in 1..MAX_REPLY_MESSAGES -> "短消息数量必须为 1 到 $MAX_REPLY_MESSAGES 条"
+        messages.any(String::isBlank) -> "短消息不能为空"
+        messages.any { it.contains('\\n') || it.contains('\\r') } -> "每条消息只能占一个气泡"
+        messages.any { it.codePointCount(0, it.length) > MAX_MESSAGE_CODE_POINTS } ->
+            "单条短消息超过 $MAX_MESSAGE_CODE_POINTS 个字符"
+        messages.map { it.lowercase().filter(Char::isLetterOrDigit) }.distinct().size != messages.size ->
+            "同一批次不能包含重复短句"
+        else -> null
+    }
+
     internal fun noReplyRequiredResult(review: ReplyReview?): ChatReplyGenerationResult.NoReplyRequired? {
         if (review?.decision != ReplyReviewDecision.SKIP) return null
         return ChatReplyGenerationResult.NoReplyRequired(
@@ -139,11 +172,13 @@ object ReplyPipelinePolicy {
             .orEmpty()
             .take(8)
             .mapNotNull { (it as? String)?.trim()?.take(60)?.takeIf(String::isNotBlank) }
-        val finalReply = (json["final_reply"] as? String)?.trim()
-            ?.takeIf(String::isNotBlank)
-            ?.take(1_000)
-        if (decision == ReplyReviewDecision.REWRITE && finalReply.isNullOrBlank()) return null
-        return ReplyReview(decision, issues, finalReply)
+        val rawMessages = json["final_messages"] as? List<*>
+        if (rawMessages != null && rawMessages.any { it !is String }) return null
+        val finalMessages = rawMessages.orEmpty().map { ReplyNaturalness.sanitize(it as String).trim() }
+        if (decision == ReplyReviewDecision.REWRITE &&
+            replyMessagesValidationError(finalMessages) != null
+        ) return null
+        return ReplyReview(decision, issues, finalMessages)
     }
 
     private fun extractJson(raw: String?): Map<String, Any?>? {
