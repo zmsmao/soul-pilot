@@ -84,6 +84,7 @@ class ConversationMemoryDatabase(context: Context) :
             db.execSQL("ALTER TABLE send_attempts ADD COLUMN batch_key TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE send_attempts ADD COLUMN part_index INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE send_attempts ADD COLUMN part_count INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_send_attempt_batch ON send_attempts(thread_id, batch_key, part_index)")
             createReplySendBatches(db)
         }
     }
