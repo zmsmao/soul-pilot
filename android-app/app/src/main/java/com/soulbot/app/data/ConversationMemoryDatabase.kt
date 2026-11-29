@@ -415,6 +415,37 @@ class ConversationMemoryDatabase(context: Context) :
         }
     }.getOrDefault(emptyList())
 
+    /** Messages already confirmed from persisted batches must never become manual training samples. */
+    fun confirmedBatchMessages(threadId: String, scene: ReplyScene, limit: Int = 20): List<String> {
+        if (threadId.isBlank()) return emptyList()
+        val batches = mutableListOf<Pair<String, String>>()
+        readableDatabase.rawQuery(
+            "SELECT batch_key, messages_json FROM send_batches " +
+                "WHERE thread_id=? AND scene=? " +
+                "AND EXISTS (SELECT 1 FROM send_attempts s WHERE s.batch_key=send_batches.batch_key AND s.state='CONFIRMED') " +
+                "ORDER BY updated_at DESC LIMIT ?",
+            arrayOf(threadId, scene.name, limit.coerceIn(1, 100).toString()),
+        ).use { cursor ->
+            while (cursor.moveToNext()) batches += cursor.getString(0) to cursor.getString(1)
+        }
+        val sent = linkedSetOf<String>()
+        batches.forEach { (batchKey, encoded) ->
+            val messages = decodeReplyBatchMessages(encoded)
+            val confirmedIndexes = readableDatabase.rawQuery(
+                "SELECT part_index FROM send_attempts WHERE batch_key=? AND state='CONFIRMED'",
+                arrayOf(batchKey),
+            ).use { cursor ->
+                buildSet {
+                    while (cursor.moveToNext()) add(cursor.getInt(0))
+                }
+            }
+            confirmedIndexes.forEach { index ->
+                messages.getOrNull(index)?.takeIf(String::isNotBlank)?.let(sent::add)
+            }
+        }
+        return sent.toList()
+    }
+
     /** Update the per-bubble baseline immediately before its send click. */
     fun updateSendAttemptBaseline(sendKey: String, outgoingBaseline: Int) {
         if (sendKey.isBlank()) return
