@@ -208,7 +208,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
 
             var sent = false
             var durableClickPerformed = false
-            for (sendAttempt in 0 until (if (durableSendKey == null) 2 else 1)) {
+            for (sendAttempt in 0 until (if (durablePartKey == null) 2 else 1)) {
                 if (expectedContact != null && !host.hasConfirmedConversationName(expectedContact)) return false
                 host.setNextStep(
                     if (sendAttempt == 0) "发送第 ${i + 1} 段回复"
