@@ -49,7 +49,8 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             RuntimeLog.record(host.context, "message send rejected; reason=not_on_chat")
             return false
         }
-        val pieces = host.splitReply(text)
+        var pieces = host.splitReply(text)
+        if (pieces.isEmpty()) return false
         val sendScene = sceneOverride ?: when {
             host.hasPendingQiyu() -> ReplyScene.QIYU
             host.currentScreen() == SoulScreen.SOUL_MATCH_CHAT -> ReplyScene.SOUL_MATCH
@@ -62,43 +63,58 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             RuntimeLog.record(host.context, "message send rejected; reason=stale_event_before_input")
             return false
         }
+        val eventAnchor = incomingEventKeys.joinToString(",")
         val generatedSendKey = expectedContact?.let {
             ConversationIdentity.replySendKey(sendThreadId, sendScene.name, incomingEventKeys, text)
         }
         val durableSendKey = (idempotencyKey ?: generatedSendKey)?.takeIf { host.memoryDatabase != null }
+        val batchKey = if (pieces.size > 1 && host.memoryDatabase != null && sendThreadId.isNotBlank()) {
+            idempotencyKey ?: ConversationIdentity.replyBatchKey(sendThreadId, sendScene.name, incomingEventKeys)
+        } else null
+
         fun expectedEventIsCurrent(): Boolean {
             if (expectedContact == null || expectedEventAnchor == null) return true
             return host.currentIncomingMessageKeys(expectedContact).joinToString(",") == expectedEventAnchor
         }
-        val reservation = durableSendKey?.let { key ->
+        if (!expectedEventIsCurrent()) {
+            RuntimeLog.record(host.context, "message send rejected; reason=stale_event_before_reservation")
+            return false
+        }
+
+        if (batchKey != null) {
+            val storedBatch = host.memoryDatabase?.reserveReplyBatch(
+                batchKey = batchKey,
+                threadId = sendThreadId,
+                scene = sendScene,
+                eventAnchor = eventAnchor,
+                messages = pieces,
+            ) ?: return false
+            when (storedBatch.state) {
+                "COMPLETED" -> return expectedEventIsCurrent()
+                "CANCELLED" -> return false
+                else -> pieces = storedBatch.messages
+            }
+            if (pieces.isEmpty()) return false
+        }
+
+        val durableSendKeys: List<String?> = when {
+            batchKey != null -> pieces.indices.map { ConversationIdentity.replySendPartKey(batchKey, it) }
+            durableSendKey != null -> listOf(durableSendKey)
+            else -> List(pieces.size) { null }
+        }
+        val reservations = pieces.mapIndexed { index, piece ->
+            val key = durableSendKeys.getOrNull(index) ?: return@mapIndexed null
             host.memoryDatabase?.reserveSendAttempt(
                 sendKey = key,
                 threadId = sendThreadId,
                 scene = sendScene,
-                bodyHash = ConversationIdentity.digest(host.normalizeReply(text)),
-                eventAnchor = incomingEventKeys.joinToString(","),
+                bodyHash = ConversationIdentity.digest(host.normalizeReply(piece)),
+                eventAnchor = eventAnchor,
                 outgoingBaseline = host.outgoingMessageCount(),
+                batchKey = batchKey.orEmpty(),
+                partIndex = index,
+                partCount = pieces.size,
             )
-        }
-        if (durableSendKey != null && reservation != null) {
-            when (reservation.disposition) {
-                SendAttemptDisposition.ALREADY_CONFIRMED -> {
-                    if (!expectedEventIsCurrent()) return false
-                    RuntimeLog.record(host.context, "message send suppressed; reason=already_confirmed")
-                    return true
-                }
-                SendAttemptDisposition.UNCERTAIN -> {
-                    if (host.outgoingMessageCount() > reservation.outgoingBaseline) {
-                        host.memoryDatabase?.markSendAttemptConfirmed(durableSendKey)
-                        return expectedEventIsCurrent()
-                    }
-                    if (!expectedEventIsCurrent()) return false
-                    host.memoryDatabase?.markSendAttemptUncertain(durableSendKey)
-                    RuntimeLog.record(host.context, "message send suppressed; reason=previous_click_unconfirmed")
-                    return false
-                }
-                SendAttemptDisposition.READY -> Unit
-            }
         }
         val attemptId = System.nanoTime().toString(36)
         val startedAt = android.os.SystemClock.elapsedRealtime()
@@ -107,6 +123,32 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             "message send started; attemptId=$attemptId; parts=${pieces.size}; chars=${text.length}",
         )
         for ((i, piece) in pieces.withIndex()) {
+            val durablePartKey = durableSendKeys.getOrNull(i)
+            val reservation = reservations.getOrNull(i)
+            if (durablePartKey != null && reservation != null) {
+                when (reservation.disposition) {
+                    SendAttemptDisposition.ALREADY_CONFIRMED -> {
+                        RuntimeLog.record(host.context, "message bubble skipped; reason=already_confirmed; part=\${i + 1}")
+                        continue
+                    }
+                    SendAttemptDisposition.UNCERTAIN -> {
+                        if (host.outgoingMessageCount() > reservation.outgoingBaseline) {
+                            host.memoryDatabase?.markSendAttemptConfirmed(durablePartKey)
+                            continue
+                        }
+                        if (!expectedEventIsCurrent()) return false
+                        host.memoryDatabase?.markSendAttemptUncertain(durablePartKey)
+                        RuntimeLog.record(host.context, "message send suppressed; reason=previous_click_unconfirmed; part=\${i + 1}")
+                        return false
+                    }
+                    SendAttemptDisposition.READY -> {
+                        host.memoryDatabase?.updateSendAttemptBaseline(
+                            durablePartKey,
+                            host.outgoingMessageCount(),
+                        )
+                    }
+                }
+            }
             var inputReady = false
             val inputDeadline = inputTimeoutMs?.let { System.currentTimeMillis() + it }
             while (host.isRunning && host.isOnChat() && !inputReady) {
@@ -173,14 +215,14 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                     RuntimeLog.record(host.context, "message send rejected; reason=stale_event_before_click")
                     return false
                 }
-                if (durableSendKey != null) host.memoryDatabase?.markSendAttemptClicked(durableSendKey)
+                if (durablePartKey != null) host.memoryDatabase?.markSendAttemptClicked(durablePartKey)
                 val clickAccepted = host.tapNode(if (sendAttempt == 0) sendButton else currentButton)
                 if (!clickAccepted) {
-                    if (durableSendKey != null) host.memoryDatabase?.markSendAttemptPrepared(durableSendKey)
+                    if (durablePartKey != null) host.memoryDatabase?.markSendAttemptPrepared(durablePartKey)
                     break
                 }
                 onSendClick()
-                if (durableSendKey != null) durableClickPerformed = true
+                if (durablePartKey != null) durableClickPerformed = true
 
                 val confirmDeadline = System.currentTimeMillis() + 10_000L
                 while (host.isRunning && host.isOnChat() && System.currentTimeMillis() < confirmDeadline) {
@@ -197,7 +239,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                 }
 
                 if (sent) {
-                    if (durableSendKey != null) host.memoryDatabase?.markSendAttemptConfirmed(durableSendKey)
+                    if (durablePartKey != null) host.memoryDatabase?.markSendAttemptConfirmed(durablePartKey)
                     break
                 }
                 // Only click again when the original text is still in the input box.
@@ -205,8 +247,8 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                 if (host.normalizeReply(host.textOf(host.findVisibleById(SoulAccessibilityIds.ID_INPUT_BOX))) != host.normalizeReply(piece)) break
             }
             if (!sent) {
-                if (durableSendKey != null && durableClickPerformed) {
-                    host.memoryDatabase?.markSendAttemptUncertain(durableSendKey)
+                if (durablePartKey != null && durableClickPerformed) {
+                    host.memoryDatabase?.markSendAttemptUncertain(durablePartKey)
                 }
                 RuntimeLog.record(
                     host.context,
@@ -222,6 +264,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                 host.sleep(nextPartDelay)
             }
         }
+        if (batchKey != null) host.memoryDatabase?.markReplyBatchCompleted(batchKey)
         RuntimeLog.record(
             host.context,
             "message send confirmed; attemptId=$attemptId; parts=${pieces.size}; durationMs=${android.os.SystemClock.elapsedRealtime() - startedAt}",
