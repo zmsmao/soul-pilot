@@ -408,11 +408,10 @@ class SoulBotService : AccessibilityService() {
 
     // ===== 拆分回复 =====
 
-    internal fun splitReply(text: String): List<String> {
-        // Model formatting must not turn one thought into three incomplete bubbles.
-        val singleBubble = text.trim().replace(Regex("""\s*\n+\s*"""), " ")
-        return listOf(singleBubble)
-    }
+    internal fun splitReply(text: String): List<String> =
+        text.split(Regex("""\r?\n+"""))
+            .map(String::trim)
+            .filter(String::isNotBlank)
 
     // ===== 发送（仅聊天界面） =====
 
@@ -634,6 +633,20 @@ class SoulBotService : AccessibilityService() {
     ) = conversationContextManager.recordAutomatedInteraction(
         contactName, incomingMessages, reply, opening, scene,
     )
+
+    internal fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+    ) = conversationContextManager.recordAutomatedInteraction(
+        contactName, incomingMessages, replies,
+    )
+
+    internal fun pendingReplyBatch(contactName: String): PendingReplyBatch? =
+        conversationContextManager.pendingReplyBatch(contactName)
+
+    internal fun cancelPendingReplyBatch(contactName: String, eventAnchor: String) =
+        conversationContextManager.cancelPendingReplyBatch(contactName, eventAnchor)
 
     internal fun hasPendingQiyu(): Boolean = qiyuWorkflow.hasPending()
 
