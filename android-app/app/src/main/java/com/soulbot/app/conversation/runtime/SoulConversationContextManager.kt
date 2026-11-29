@@ -250,13 +250,34 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         if (cleanReplies.isEmpty()) return
         val threadId = memoryThreadId(contactName)
         runCatching {
-            cleanReplies.forEach { reply ->
+            val canReadCurrentThread = host.isOnChat() && host.isExpectedConversation(contactName)
+            val visibleThread = if (canReadCurrentThread) host.readThread() else emptyList()
+            val visibleOutgoingTail = visibleThread.asReversed()
+                .takeWhile { it.first == "out" }
+                .asReversed()
+                .map { it.second }
+            val representedPrefixCount = (minOf(visibleOutgoingTail.size, cleanReplies.size) downTo 1)
+                .firstOrNull { count ->
+                    visibleOutgoingTail.takeLast(count).map(::comparableText) ==
+                        cleanReplies.take(count).map(::comparableText)
+                } ?: 0
+
+            if (visibleThread.isNotEmpty()) {
+                // Sync the actual UI transcript first. Record only bubbles that the
+                // accessibility snapshot has not yet exposed, preserving their order.
+                host.memoryDatabase?.syncVisibleThread(contactName, visibleThread, threadId, scene)
+            }
+            val missingReplies = cleanReplies.drop(representedPrefixCount)
+            missingReplies.forEach { reply ->
                 host.memoryDatabase?.recordMessage(contactName, "out", reply, threadId, scene)
             }
-            if (host.isOnChat() && host.isExpectedConversation(contactName)) {
-                val visibleThread = host.readThread()
-                host.memoryDatabase?.syncVisibleThread(contactName, visibleThread, threadId, scene)
-                host.memoryDatabase?.updateConversationState(threadId, scene, visibleThread)
+            val stateThread = if (visibleThread.isNotEmpty()) {
+                visibleThread + missingReplies.map { "out" to it }
+            } else {
+                emptyList()
+            }
+            if (stateThread.isNotEmpty()) {
+                host.memoryDatabase?.updateConversationState(threadId, scene, stateThread)
             }
         }.onFailure { error ->
             RuntimeLog.record(
@@ -275,6 +296,7 @@ internal class SoulConversationContextManager(private val host: SoulConversation
             incomingMessages.takeLast(3).forEach { db.recordContactMemory(threadId, it) }
         }
     }
+
     fun recordAutomatedInteraction(
         contactName: String,
         incomingMessages: List<String>,
@@ -282,6 +304,10 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         opening: OpeningContext? = null,
         scene: ReplyScene = opening?.scene ?: ReplyScene.CHAT,
     ) {
+        if (opening == null) {
+            recordAutomatedInteraction(contactName, incomingMessages, listOf(reply), scene)
+            return
+        }
         val threadId = memoryThreadId(contactName)
         runCatching {
             host.memoryDatabase?.recordMessage(contactName, "out", reply, threadId, scene)
