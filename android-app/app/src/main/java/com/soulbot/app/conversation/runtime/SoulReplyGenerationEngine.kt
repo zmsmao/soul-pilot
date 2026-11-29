@@ -186,6 +186,13 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             order = 800,
             required = true,
         )
+        fragments += ContextFragment(
+            id = "reply-output-contract",
+            content = "\n" + ReplyPipelinePolicy.replyOutputInstructions(),
+            priority = 100,
+            order = 900,
+            required = true,
+        )
         fragments += ConversationStateContextProvider.fragments(
             host.memoryDatabase, threadId, scene,
         )
@@ -387,7 +394,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         val recentReplies = recentThread.filter { it.first == "out" }.takeLast(6).map { it.second }
         var correction = ""
         var writerOutcome: ModelRouteOutcome? = null
-        var candidate: String? = null
+        var candidate: List<String>? = null
 
         // At most one targeted repair; never repeat the same generation without feedback.
         for (attempt in 1..2) {
@@ -412,34 +419,44 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 cancellation = cancellation,
             )
             if (!host.isRunning) throw StoppedException()
-            val current = writerOutcome.content?.let(ReplyNaturalness::sanitize)
-            if (current.isNullOrBlank()) {
+            val current = ReplyPipelinePolicy.parseReplyMessages(writerOutcome.content)
+            if (current == null) {
+                val issue = if (writerOutcome.content.isNullOrBlank()) {
+                    "模型未返回可用内容"
+                } else {
+                    "输出格式不合规；必须使用1到5条 messages 数组，且每条不超过20个字符"
+                }
                 RuntimeLog.record(
                     host.context,
-                    "reply generation empty; attempt=$attempt; error=${writerOutcome.error.take(80)}",
+                    "reply generation output rejected; attempt=$attempt; reason=$issue; error=${writerOutcome.error.take(80)}",
                 )
-                if (attempt == 1 && writerOutcome.error.isNotBlank()) {
-                    correction = "上次模型未返回可用文本"
+                if (attempt == 1) {
+                    correction = issue
                     continue
                 }
                 break
             }
 
-            val issue = ReplyNaturalness.rejectionReason(
-                current,
-                profile = profile,
-                recentReplies = recentReplies + rejected,
-            )
+            val issue = current.firstNotNullOfOrNull { message ->
+                ReplyNaturalness.rejectionReason(
+                    message,
+                    profile = profile,
+                    recentReplies = recentReplies + rejected,
+                )
+            }
             if (issue == null) {
                 candidate = current
                 break
             }
 
-            rejected += current
-            host.learningDatabase?.recordQualityEvent(contactName, current, false, issue)
+            val rejectedBatch = current.joinToString("｜")
+            rejected += rejectedBatch
+            current.forEach { message ->
+                host.learningDatabase?.recordQualityEvent(contactName, message, false, issue)
+            }
             RuntimeLog.record(
                 host.context,
-                "reply quality rejected; attempt=$attempt; reason=${issue.take(80)}; chars=${current.length}",
+                "reply quality rejected; attempt=$attempt; reason=${issue.take(80)}; messages=${current.size}; chars=${current.sumOf { it.length }}",
             )
             val switched = ModelRouter.markQualityRejected(
                 host.context,
@@ -453,7 +470,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         }
 
         val writer = writerOutcome ?: return null
-        var finalCandidate = candidate?.takeIf(String::isNotBlank) ?: run {
+        var finalCandidate = candidate?.takeIf { it.isNotEmpty() } ?: run {
             RuntimeLog.record(
                 host.context,
                 "reply generation exhausted; elapsedMs=${SystemClock.elapsedRealtime() - startedAt}; depth=$depth",
@@ -470,8 +487,10 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                     append("\n结构化理解摘要（仅作辅助）：\n")
                     append(analysisContext)
                 }
-                append("\n\n待审核候选：\n")
-                append(finalCandidate)
+                append("\n\n待审核短消息（每行一条，按发送顺序）：\n")
+                finalCandidate.forEachIndexed { index, message ->
+                    append(index + 1).append(". ").append(message).append("\n")
+                }
             }
             host.setNextStep("检查回复是否贴合上下文", (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
             val reviewerDeadline = ReplyPipelinePolicy.stageDeadline(
@@ -534,15 +553,15 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                     return ReplyPipelinePolicy.noReplyRequiredResult(review)
                 }
                 ReplyReviewDecision.REWRITE -> {
-                    val revised = review.finalReply?.let(ReplyNaturalness::sanitize)
-                    val revisedIssue = revised?.let {
+                    val revised = review.finalMessages
+                    val revisedIssue = revised.firstNotNullOfOrNull { message ->
                         ReplyNaturalness.rejectionReason(
-                            it,
+                            message,
                             profile = profile,
                             recentReplies = recentReplies + rejected + finalCandidate,
                         )
                     }
-                    if (!revised.isNullOrBlank() && revisedIssue == null) {
+                    if (revised.isNotEmpty() && revisedIssue == null) {
                         finalCandidate = revised
                     } else {
                         RuntimeLog.record(
@@ -561,12 +580,13 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         ModelRouter.markAccepted(host.context, writer.endpointId)
         RuntimeLog.record(
             host.context,
-            "reply generation accepted; depth=$depth; elapsedMs=${SystemClock.elapsedRealtime() - startedAt}; chars=${finalCandidate.length}; endpointId=${writer.endpointId}",
+            "reply generation accepted; depth=$depth; elapsedMs=${SystemClock.elapsedRealtime() - startedAt}; " +
+                "messages=${finalCandidate.size}; chars=${finalCandidate.sumOf { it.length }}; endpointId=${writer.endpointId}",
         )
         return ChatReplyGenerationResult.ReadyToSend(finalCandidate)
     }
 
-    fun generateValidatedOpening(
+    fun generateValidatedOpening(    fun generateValidatedOpening(
         action: String,
         context: OpeningContext,
     ): String? {
