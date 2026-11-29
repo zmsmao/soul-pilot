@@ -129,7 +129,7 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             if (pendingBatch != null) {
                 val currentAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
                 if (pendingBatch.eventAnchor == currentAnchor) {
-                    val batchText = pendingBatch.messages.joinToString("\\n")
+                    val batchText = pendingBatch.messages.joinToString("\n")
                     val resumed = host.send(
                         batchText,
                         expectedContact = name,
