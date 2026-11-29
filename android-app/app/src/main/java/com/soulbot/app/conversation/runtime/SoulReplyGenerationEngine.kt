@@ -424,7 +424,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 val issue = if (writerOutcome.content.isNullOrBlank()) {
                     "模型未返回可用内容"
                 } else {
-                    "输出格式不合规；必须使用1到5条 messages 数组，且每条不超过20个字符"
+                    ReplyPipelinePolicy.replyOutputCorrection()
                 }
                 RuntimeLog.record(
                     host.context,
