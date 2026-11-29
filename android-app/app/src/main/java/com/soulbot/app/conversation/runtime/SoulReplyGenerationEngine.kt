@@ -586,7 +586,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         return ChatReplyGenerationResult.ReadyToSend(finalCandidate)
     }
 
-    fun generateValidatedOpening(    fun generateValidatedOpening(
+    fun generateValidatedOpening(
         action: String,
         context: OpeningContext,
     ): String? {
