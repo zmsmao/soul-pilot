@@ -434,8 +434,13 @@ class ConversationMemoryDatabase(context: Context) :
         val scope = cleanThreadId(threadId) ?: return emptySet()
         val result = linkedSetOf<String>()
         readableDatabase.rawQuery(
-            "SELECT event_anchor FROM send_attempts WHERE thread_id=? AND state='CONFIRMED' AND event_anchor<>''",
-            arrayOf(scope),
+            "SELECT event_anchor FROM send_attempts WHERE thread_id=? AND state='CONFIRMED' " +
+                "AND event_anchor<>'' AND batch_key='' " +
+                "UNION SELECT MIN(event_anchor) FROM send_attempts WHERE thread_id=? AND batch_key<>'' " +
+                "AND event_anchor<>'' GROUP BY batch_key " +
+                "HAVING COUNT(*)=MAX(part_count) " +
+                "AND SUM(CASE WHEN state='CONFIRMED' THEN 1 ELSE 0 END)=COUNT(*)",
+            arrayOf(scope, scope),
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 cursor.getString(0).split(',').filter(String::isNotBlank).forEach(result::add)
@@ -446,12 +451,19 @@ class ConversationMemoryDatabase(context: Context) :
 
     fun hasConfirmedSendForEvent(threadId: String, scene: ReplyScene, eventAnchor: String): Boolean {
         if (eventAnchor.isBlank()) return false
-        readableDatabase.rawQuery(
-            "SELECT 1 FROM send_attempts WHERE thread_id=? AND scene=? AND event_anchor=? AND state='CONFIRMED' LIMIT 1",
+        val legacyConfirmed = readableDatabase.rawQuery(
+            "SELECT 1 FROM send_attempts WHERE thread_id=? AND scene=? AND event_anchor=? " +
+                "AND state='CONFIRMED' AND batch_key='' LIMIT 1",
             arrayOf(threadId, scene.name, eventAnchor),
-        ).use { return it.moveToFirst() }
+        ).use { it.moveToFirst() }
+        if (legacyConfirmed) return true
+        return readableDatabase.rawQuery(
+            "SELECT 1 FROM send_attempts WHERE thread_id=? AND scene=? AND event_anchor=? " +
+                "AND batch_key<>'' GROUP BY batch_key HAVING COUNT(*)=MAX(part_count) " +
+                "AND SUM(CASE WHEN state='CONFIRMED' THEN 1 ELSE 0 END)=COUNT(*) LIMIT 1",
+            arrayOf(threadId, scene.name, eventAnchor),
+        ).use { it.moveToFirst() }
     }
-
     /**
      * Called only after a user explicitly confirms that an uncertain outbound
      * message was not sent. Reset the matching event reservation with a fresh
