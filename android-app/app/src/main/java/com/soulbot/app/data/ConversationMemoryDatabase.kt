@@ -510,7 +510,8 @@ class ConversationMemoryDatabase(context: Context) :
     fun resolveUncertainSendAttempts(threadId: String, wasSent: Boolean) {
         if (threadId.isBlank()) return
         val targetState = if (wasSent) "CONFIRMED" else "PREPARED"
-        writableDatabase.update(
+        val db = writableDatabase
+        db.update(
             "send_attempts",
             ContentValues().apply {
                 put("state", targetState)
@@ -519,6 +520,17 @@ class ConversationMemoryDatabase(context: Context) :
             "thread_id=? AND state IN ('CLICKED','UNCERTAIN')",
             arrayOf(threadId),
         )
+        if (wasSent) {
+            db.update(
+                "send_batches",
+                ContentValues().apply {
+                    put("state", "COMPLETED")
+                    put("updated_at", System.currentTimeMillis())
+                },
+                "thread_id=? AND state='PENDING'",
+                arrayOf(threadId),
+            )
+        }
     }
 
     fun markSendAttemptClicked(sendKey: String) = updateSendAttemptState(sendKey, "CLICKED")
@@ -744,8 +756,8 @@ class ConversationMemoryDatabase(context: Context) :
         try {
             writableDatabase.delete("conversation_messages", null, null)
             writableDatabase.delete("conversation_state", null, null)
-            // Keep the compact send-attempt ledger: clearing chat memory must not make
-            // a previously clicked message eligible for an accidental duplicate send.
+            // Keep send ledgers and pending batch payloads: clearing chat memory must not make
+            // a previously clicked message eligible for a duplicate or lose a partial batch.
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
