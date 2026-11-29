@@ -450,8 +450,14 @@ class MainActivity : AppCompatActivity() {
                     if (task.memoryThreadId.isNotBlank()) {
                         val memory = ConversationMemoryDatabase(applicationContext)
                         try {
-                            memory.resolveUncertainSendAttempts(task.memoryThreadId, wasSent = true)
-                            if (memory.pendingReplyBatch(task.memoryThreadId, ReplyScene.CHAT) != null) {
+                            val pendingBatch = memory.pendingReplyBatch(task.memoryThreadId, ReplyScene.CHAT)
+                            memory.resolveUncertainSendAttempts(
+                                task.memoryThreadId,
+                                wasSent = true,
+                                scene = ReplyScene.CHAT,
+                                batchKey = pendingBatch?.batchKey,
+                            )
+                            if (pendingBatch != null) {
                                 // Only the ambiguous bubble was manually confirmed. Keep the
                                 // original batch queued so the sender can continue later bubbles.
                                 contactTaskQueue.resumeAfterSendConfirmed(task.contactKey)
@@ -470,7 +476,13 @@ class MainActivity : AppCompatActivity() {
                     if (task.memoryThreadId.isNotBlank()) {
                         val memory = ConversationMemoryDatabase(applicationContext)
                         try {
-                            memory.resolveUncertainSendAttempts(task.memoryThreadId, wasSent = false)
+                            val pendingBatch = memory.pendingReplyBatch(task.memoryThreadId, ReplyScene.CHAT)
+                            memory.resolveUncertainSendAttempts(
+                                task.memoryThreadId,
+                                wasSent = false,
+                                scene = ReplyScene.CHAT,
+                                batchKey = pendingBatch?.batchKey,
+                            )
                             contactTaskQueue.retryAfterSendConfirmedNotSent(task.contactKey)
                         } finally {
                             memory.close()
