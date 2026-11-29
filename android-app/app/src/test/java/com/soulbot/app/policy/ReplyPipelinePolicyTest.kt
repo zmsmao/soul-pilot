@@ -130,7 +130,7 @@ class ReplyPipelinePolicyTest {
         )
         assertNull(
             ReplyPipelinePolicy.parseReplyMessages(
-                """{"messages":["超长句子超长句子超长句子超长句子超长句子超长句子"]}""",
+                """{"messages":["超长句子超长句子超长句子超长句子超长句子"]}""",
             ),
         )
         assertNull(
@@ -143,14 +143,14 @@ class ReplyPipelinePolicyTest {
     @Test
     fun exactlyTwentyUnicodeCodePointsAreAllowedIncludingEmoji() {
         assertEquals(
-            listOf("1234567890123456789😂"),
+            listOf("123456789012345😂"),
             ReplyPipelinePolicy.parseReplyMessages(
-                """{"messages":["1234567890123456789😂"]}""",
+                """{"messages":["123456789012345😂"]}""",
             ),
         )
         assertNull(
             ReplyPipelinePolicy.parseReplyMessages(
-                """{"messages":["12345678901234567890😂"]}""",
+                """{"messages":["1234567890123456😂"]}""",
             ),
         )
     }
@@ -178,7 +178,7 @@ class ReplyPipelinePolicyTest {
         assertEquals(listOf("这点确实挺有意思", "你平时也会吗😂"), rewrite?.finalMessages)
         assertNull(
             ReplyPipelinePolicy.parseReview(
-                """{"decision":"rewrite","issues":["TOO_LONG"],"final_messages":["超长句子超长句子超长句子超长句子超长句子超长句子"]}""",
+                """{"decision":"rewrite","issues":["TOO_LONG"],"final_messages":["超长句子超长句子超长句子超长句子超长句子"]}""",
             ),
         )
     }
