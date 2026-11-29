@@ -69,7 +69,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
         }
         val durableSendKey = (idempotencyKey ?: generatedSendKey)?.takeIf { host.memoryDatabase != null }
         val batchKey = if (pieces.size > 1 && host.memoryDatabase != null && sendThreadId.isNotBlank()) {
-            idempotencyKey ?: ConversationIdentity.replyBatchKey(sendThreadId, sendScene.name, incomingEventKeys)
+            idempotencyKey ?: ConversationIdentity.replyBatchKey(sendThreadId, sendScene.name, incomingEventKeys, text)
         } else null
 
         fun expectedEventIsCurrent(): Boolean {
@@ -123,12 +123,16 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             "message send started; attemptId=$attemptId; parts=${pieces.size}; chars=${text.length}",
         )
         for ((i, piece) in pieces.withIndex()) {
+            if (!expectedEventIsCurrent()) {
+                RuntimeLog.record(host.context, "message batch interrupted; reason=incoming_changed; nextPart=${i + 1}")
+                return false
+            }
             val durablePartKey = durableSendKeys.getOrNull(i)
             val reservation = reservations.getOrNull(i)
             if (durablePartKey != null && reservation != null) {
                 when (reservation.disposition) {
                     SendAttemptDisposition.ALREADY_CONFIRMED -> {
-                        RuntimeLog.record(host.context, "message bubble skipped; reason=already_confirmed; part=\${i + 1}")
+                        RuntimeLog.record(host.context, "message bubble skipped; reason=already_confirmed; part=${i + 1}")
                         continue
                     }
                     SendAttemptDisposition.UNCERTAIN -> {
@@ -138,7 +142,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                         }
                         if (!expectedEventIsCurrent()) return false
                         host.memoryDatabase?.markSendAttemptUncertain(durablePartKey)
-                        RuntimeLog.record(host.context, "message send suppressed; reason=previous_click_unconfirmed; part=\${i + 1}")
+                        RuntimeLog.record(host.context, "message send suppressed; reason=previous_click_unconfirmed; part=${i + 1}")
                         return false
                     }
                     SendAttemptDisposition.READY -> {
