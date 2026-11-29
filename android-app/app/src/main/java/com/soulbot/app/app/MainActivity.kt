@@ -25,6 +25,7 @@ import com.soulbot.app.R
 import com.soulbot.app.logging.RuntimeLog
 import com.soulbot.app.update.UpdateRepository
 import com.soulbot.app.data.ConversationMemoryDatabase
+import com.soulbot.app.conversation.ReplyScene
 import com.soulbot.app.queue.ContactTaskQueue
 import com.soulbot.app.queue.ContactTaskState
 import com.soulbot.app.queue.ContactTaskOutcome
@@ -445,12 +446,18 @@ class MainActivity : AppCompatActivity() {
             .setCancelable(true)
         when (task.state) {
             ContactTaskState.VERIFY_SEND -> {
-                dialog.setPositiveButton("已确认发送") { _, _ ->
+                dialog.setPositiveButton("已确认这条已发送") { _, _ ->
                     if (task.memoryThreadId.isNotBlank()) {
                         val memory = ConversationMemoryDatabase(applicationContext)
                         try {
                             memory.resolveUncertainSendAttempts(task.memoryThreadId, wasSent = true)
-                            contactTaskQueue.confirmSent(task.contactKey)
+                            if (memory.pendingReplyBatch(task.memoryThreadId, ReplyScene.CHAT) != null) {
+                                // Only the ambiguous bubble was manually confirmed. Keep the
+                                // original batch queued so the sender can continue later bubbles.
+                                contactTaskQueue.resumeAfterSendConfirmed(task.contactKey)
+                            } else {
+                                contactTaskQueue.confirmSent(task.contactKey)
+                            }
                         } finally {
                             memory.close()
                         }
