@@ -116,4 +116,14 @@ class SendAttemptPolicyTest {
     @Test fun confirmedAttemptIsNeverSentAgain() {
         assertEquals(SendAttemptDisposition.ALREADY_CONFIRMED, SendAttemptPolicy.disposition("CONFIRMED", 1, 0))
     }
+
+    @Test fun unrelatedOutgoingMessagesDoNotConfirmThisBubble() {
+        // The count passed here is for this exact body, not the total outgoing-message count.
+        assertEquals(SendAttemptDisposition.UNCERTAIN, SendAttemptPolicy.disposition("CLICKED", 0, 0))
+        assertEquals(SendAttemptDisposition.ALREADY_CONFIRMED, SendAttemptPolicy.disposition("CLICKED", 1, 0))
+    }
+
+    @Test fun legacyAttemptWithoutBodyBaselineRequiresManualConfirmation() {
+        assertEquals(SendAttemptDisposition.UNCERTAIN, SendAttemptPolicy.disposition("CLICKED", 1, -1))
+    }
 }
