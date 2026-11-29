@@ -471,6 +471,24 @@ internal class ContactTaskQueue(context: Context) :
         return requeued
     }
 
+    /** Resume the remaining bubbles after the user confirms only the uncertain send. */
+    @Synchronized
+    fun resumeAfterSendConfirmed(contactKey: String) {
+        if (contactKey.isBlank()) return
+        writableDatabase.update(
+            "contact_tasks",
+            ContentValues().apply {
+                put("state", ContactTaskState.PENDING.name)
+                put("lease_until", 0L)
+                put("next_attempt_at", 0L)
+                put("last_error", "user_confirmed_partial_send; resume_remaining_bubbles")
+                put("updated_at", System.currentTimeMillis())
+            },
+            "contact_key=? AND state='VERIFY_SEND'",
+            arrayOf(contactKey),
+        )
+    }
+
     @Synchronized
     fun markSendUncertain(contactKey: String, reason: String) {
         if (contactKey.isBlank()) return
