@@ -33,6 +33,14 @@ class ContactTaskPolicyTest {
     }
 
     @Test
+    fun `failed contacts may re-enter the automatic queue only once`() {
+        assertTrue(ContactTaskPolicy.shouldAutoRequeue(0))
+        assertFalse(ContactTaskPolicy.shouldAutoRequeue(1))
+        assertFalse(ContactTaskPolicy.shouldAutoRequeue(2))
+        assertEquals(1, ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES)
+    }
+
+    @Test
     fun `retry delay grows and stays capped`() {
         assertEquals(3_000L, ContactTaskPolicy.retryDelay(1))
         assertEquals(10_000L, ContactTaskPolicy.retryDelay(2))
