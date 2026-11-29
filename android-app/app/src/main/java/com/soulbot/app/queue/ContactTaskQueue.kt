@@ -409,7 +409,6 @@ internal class ContactTaskQueue(context: Context) :
         )
     }
 
-    @Synchronized
     /** A failed contact may re-enter the automatic FIFO exactly once. */
     @Synchronized
     fun retry(contactKey: String, reason: String): Boolean {
@@ -505,6 +504,7 @@ internal class ContactTaskQueue(context: Context) :
             "contact_tasks",
             ContentValues().apply {
                 put("state", ContactTaskState.PENDING.name)
+                put("requeue_count", 0)
                 put("next_attempt_at", 0L)
                 put("lease_until", 0L)
                 put("last_error", "manual_retry_from_dashboard")
@@ -545,6 +545,8 @@ internal class ContactTaskQueue(context: Context) :
             ContentValues().apply {
                 put("state", ContactTaskState.PENDING.name)
                 put("outcome", "")
+                put("requeue_count", 0)
+                put("attempt_count", 0)
                 put("next_attempt_at", 0L)
                 put("lease_until", 0L)
                 put("last_error", "user_confirmed_not_sent")
@@ -638,11 +640,26 @@ internal class ContactTaskQueue(context: Context) :
 
     @Synchronized
     fun recoverProcessingAtWorkerStart() {
+        val now = System.currentTimeMillis()
         writableDatabase.execSQL(
             """UPDATE contact_tasks
-               SET state='PENDING', lease_until=0, last_error='worker_restarted', updated_at=?
+               SET state=CASE WHEN requeue_count < ? THEN 'PENDING' ELSE 'DONE' END,
+                   outcome=CASE WHEN requeue_count < ? THEN outcome ELSE 'FAILED' END,
+                   requeue_count=requeue_count+1,
+                   next_attempt_at=0, lease_until=0,
+                   unread_cleared=CASE WHEN requeue_count < ? THEN unread_cleared ELSE 0 END,
+                   last_error=CASE WHEN requeue_count < ?
+                       THEN 'worker_restarted'
+                       ELSE 'auto_requeue_limit_reached: worker_restarted' END,
+                   updated_at=?
                WHERE state='PROCESSING'""".trimIndent(),
-            arrayOf(System.currentTimeMillis()),
+            arrayOf(
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                now,
+            ),
         )
     }
 
@@ -651,10 +668,27 @@ internal class ContactTaskQueue(context: Context) :
         val now = System.currentTimeMillis()
         writableDatabase.execSQL(
             """UPDATE contact_tasks
-               SET state='RETRY_WAIT', next_attempt_at=?, lease_until=0,
-                   last_error='processing_lease_expired', updated_at=?
+               SET state=CASE WHEN requeue_count < ? THEN 'RETRY_WAIT' ELSE 'DONE' END,
+                   outcome=CASE WHEN requeue_count < ? THEN outcome ELSE 'FAILED' END,
+                   requeue_count=requeue_count+1,
+                   next_attempt_at=CASE WHEN requeue_count < ? THEN ? ELSE 0 END,
+                   lease_until=0,
+                   unread_cleared=CASE WHEN requeue_count < ? THEN unread_cleared ELSE 0 END,
+                   last_error=CASE WHEN requeue_count < ?
+                       THEN 'processing_lease_expired'
+                       ELSE 'auto_requeue_limit_reached: processing_lease_expired' END,
+                   updated_at=?
                WHERE state='PROCESSING' AND lease_until<=?""".trimIndent(),
-            arrayOf(now + 3_000L, now, now),
+            arrayOf(
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                now + 3_000L,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                now,
+                now,
+            ),
         )
     }
 
