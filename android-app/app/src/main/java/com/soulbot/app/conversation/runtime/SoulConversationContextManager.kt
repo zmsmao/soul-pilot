@@ -222,6 +222,53 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         }
     }
 
+    fun pendingReplyBatch(contactName: String, scene: ReplyScene = ReplyScene.CHAT) =
+        host.memoryDatabase?.pendingReplyBatch(memoryThreadId(contactName), scene)
+
+    fun cancelPendingReplyBatch(
+        contactName: String,
+        eventAnchor: String,
+        scene: ReplyScene = ReplyScene.CHAT,
+    ) {
+        host.memoryDatabase?.cancelPendingReplyBatch(memoryThreadId(contactName), scene, eventAnchor)
+    }
+
+    /** Record each sent bubble independently so future context preserves real chat rhythm. */
+    fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        scene: ReplyScene = ReplyScene.CHAT,
+    ) {
+        val cleanReplies = replies.map(String::trim).filter(String::isNotBlank)
+        if (cleanReplies.isEmpty()) return
+        val threadId = memoryThreadId(contactName)
+        runCatching {
+            cleanReplies.forEach { reply ->
+                host.memoryDatabase?.recordMessage(contactName, "out", reply, threadId, scene)
+            }
+            if (host.isOnChat() && host.isExpectedConversation(contactName)) {
+                val visibleThread = host.readThread()
+                host.memoryDatabase?.syncVisibleThread(contactName, visibleThread, threadId, scene)
+                host.memoryDatabase?.updateConversationState(threadId, scene, visibleThread)
+            }
+        }.onFailure { error ->
+            RuntimeLog.record(
+                host.context,
+                "conversation memory write failed; contactId=${DiagnosticIdentity.contactId(host.context, contactName)}",
+                error,
+            )
+        }
+        scheduleContactMemoryExtraction(threadId, scene)
+        val db = host.learningDatabase ?: return
+        cleanReplies.forEach { reply ->
+            db.recordAutomatedReply(threadId, reply)
+            db.recordQualityEvent(contactName, reply, true, "sent")
+        }
+        if (Prefs.getContactMemoryEnabled(host.context)) {
+            incomingMessages.takeLast(3).forEach { db.recordContactMemory(threadId, it) }
+        }
+    }
     fun recordAutomatedInteraction(
         contactName: String,
         incomingMessages: List<String>,
