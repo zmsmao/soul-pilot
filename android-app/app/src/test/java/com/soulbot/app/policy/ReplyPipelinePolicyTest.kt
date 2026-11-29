@@ -113,6 +113,62 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun generatedRepliesMustBeOneToFiveShortMessages() {
+        assertEquals(
+            listOf("哈哈这个我没想到😂", "你一直都喜欢这个吗"),
+            ReplyPipelinePolicy.parseReplyMessages(
+                """{"messages":["哈哈这个我没想到😂","你一直都喜欢这个吗"]}""",
+            ),
+        )
+        assertEquals(listOf("嗯嗯"), ReplyPipelinePolicy.parseReplyMessages("""{"messages":["嗯嗯"]}"""))
+        assertNull(ReplyPipelinePolicy.parseReplyMessages("""{"text":"这是一整段回复"}"""))
+        assertNull(ReplyPipelinePolicy.parseReplyMessages("""{"messages":[]}"""))
+        assertNull(
+            ReplyPipelinePolicy.parseReplyMessages(
+                """{"messages":["一","二","三","四","五","六"]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReplyMessages(
+                """{"messages":["这句话明显超过二十个字符需要被硬性拒绝"]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReplyMessages(
+                """{"messages":["重复句子","重复句子"]}""",
+            ),
+        )
+    }
+
+    @Test
+    fun replyMessageValidatorCountsUnicodeCodePointsAndRejectsMultilineBubbles() {
+        assertEquals(null, ReplyPipelinePolicy.replyMessagesValidationError(listOf("刚看到😂")))
+        assertTrue(
+            ReplyPipelinePolicy.replyMessagesValidationError(
+                listOf("123456789012345678901"),
+            )!!.contains("超过"),
+        )
+        assertTrue(
+            ReplyPipelinePolicy.replyMessagesValidationError(
+                listOf("第一行\n第二行"),
+            )!!.contains("一个气泡"),
+        )
+    }
+
+    @Test
+    fun reviewerRewritesStructuredShortMessages() {
+        val rewrite = ReplyPipelinePolicy.parseReview(
+            """{"decision":"rewrite","issues":["TOO_LONG"],"final_messages":["这点确实挺有意思","你平时也会吗😂"]}""",
+        )
+        assertEquals(listOf("这点确实挺有意思", "你平时也会吗😂"), rewrite?.finalMessages)
+        assertNull(
+            ReplyPipelinePolicy.parseReview(
+                """{"decision":"rewrite","issues":["TOO_LONG"],"final_messages":["这条消息也明显超过二十个字符了需要拒绝"]}""",
+            ),
+        )
+    }
+
+    @Test
     fun reviewerDoesNotAutomaticallyEraseTimeFrameOrPushPullStrategies() {
         val instructions = ReplyPipelinePolicy.reviewInstructions()
         assertTrue(instructions.contains("假性时间框架与 Push-Pull 是允许选择的策略"))
@@ -143,14 +199,14 @@ class ReplyPipelinePolicyTest {
     fun reviewerParsesPassRewriteAndSkip() {
         val pass = ReplyPipelinePolicy.parseReview("""{"decision":"pass","issues":[]}""")
         val rewrite = ReplyPipelinePolicy.parseReview(
-            """{"decision":"rewrite","issues":["TOO_FORMAL"],"final_reply":"互联网行业，平时做研发比较多哈哈"}""",
+            """{"decision":"rewrite","issues":["TOO_FORMAL"],"final_messages":["互联网行业","平时做研发比较多哈哈"]}""",
         )
         val skip = ReplyPipelinePolicy.parseReview("""{"decision":"skip","issues":["EXPLICIT_STOP"]}""")
         assertEquals(ReplyReviewDecision.PASS, pass?.decision)
         assertEquals(ReplyReviewDecision.REWRITE, rewrite?.decision)
-        assertEquals("互联网行业，平时做研发比较多哈哈", rewrite?.finalReply)
+        assertEquals(listOf("互联网行业", "平时做研发比较多哈哈"), rewrite?.finalMessages)
         assertEquals(ReplyReviewDecision.SKIP, skip?.decision)
-        assertNull(ReplyPipelinePolicy.parseReview("""{"decision":"rewrite","final_reply":""}"""))
+        assertNull(ReplyPipelinePolicy.parseReview("""{"decision":"rewrite","final_messages":[]}"""))
         assertTrue(ReplyPipelinePolicy.parseReview("bad response") == null)
     }
 }
