@@ -118,15 +118,24 @@ internal enum class SendAttemptDisposition { READY, ALREADY_CONFIRMED, UNCERTAIN
 internal data class SendAttemptReservation(
     val disposition: SendAttemptDisposition,
     val outgoingBaseline: Int,
+    val bodyOccurrenceBaseline: Int = -1,
 )
 
 internal object SendAttemptPolicy {
-    fun disposition(state: String?, outgoingCount: Int, outgoingBaseline: Int): SendAttemptDisposition =
-        when (state) {
-            "CONFIRMED" -> SendAttemptDisposition.ALREADY_CONFIRMED
-            "CLICKED", "UNCERTAIN" -> if (outgoingCount > outgoingBaseline) {
-                SendAttemptDisposition.ALREADY_CONFIRMED
-            } else SendAttemptDisposition.UNCERTAIN
-            else -> SendAttemptDisposition.READY
+    fun disposition(
+        state: String?,
+        bodyOccurrenceCount: Int,
+        bodyOccurrenceBaseline: Int,
+    ): SendAttemptDisposition = when (state) {
+        "CONFIRMED" -> SendAttemptDisposition.ALREADY_CONFIRMED
+        "CLICKED", "UNCERTAIN" -> if (
+            bodyOccurrenceBaseline >= 0 && bodyOccurrenceCount > bodyOccurrenceBaseline
+        ) {
+            SendAttemptDisposition.ALREADY_CONFIRMED
+        } else {
+            // Legacy attempts have no body-specific baseline and must be confirmed manually.
+            SendAttemptDisposition.UNCERTAIN
         }
+        else -> SendAttemptDisposition.READY
+    }
 }
