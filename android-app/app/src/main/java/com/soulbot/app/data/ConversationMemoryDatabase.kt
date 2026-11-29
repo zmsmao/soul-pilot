@@ -254,6 +254,9 @@ class ConversationMemoryDatabase(context: Context) :
         bodyHash: String,
         eventAnchor: String,
         outgoingBaseline: Int,
+        batchKey: String = "",
+        partIndex: Int = 0,
+        partCount: Int = 1,
     ): SendAttemptReservation {
         val db = writableDatabase
         var result = SendAttemptReservation(SendAttemptDisposition.READY, outgoingBaseline)
@@ -281,6 +284,9 @@ class ConversationMemoryDatabase(context: Context) :
                     put("event_anchor", eventAnchor)
                     put("state", "PREPARED")
                     put("outgoing_baseline", outgoingBaseline)
+                    put("batch_key", batchKey)
+                    put("part_index", partIndex.coerceAtLeast(0))
+                    put("part_count", partCount.coerceAtLeast(1))
                     put("updated_at", System.currentTimeMillis())
                 }
                 db.insertWithOnConflict("send_attempts", null, values, SQLiteDatabase.CONFLICT_IGNORE)
@@ -289,6 +295,9 @@ class ConversationMemoryDatabase(context: Context) :
                 if (storedBodyHash != bodyHash) {
                     val values = ContentValues().apply {
                         put("body_hash", bodyHash)
+                        put("batch_key", batchKey)
+                        put("part_index", partIndex.coerceAtLeast(0))
+                        put("part_count", partCount.coerceAtLeast(1))
                         put("updated_at", System.currentTimeMillis())
                     }
                     db.update("send_attempts", values, "send_key=?", arrayOf(sendKey))
