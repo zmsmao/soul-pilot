@@ -211,6 +211,10 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         }
         scheduleContactMemoryExtraction(threadId, scene)
         val db = host.learningDatabase ?: return
+        // A previous run may have sent only part of a persisted batch. Mark all
+        // intended bubbles as automated before extracting any manual style samples.
+        host.memoryDatabase?.pendingReplyBatch(threadId, scene)?.messages
+            ?.forEach { db.recordAutomatedReply(threadId, it) }
         val manualSamples = ManualStyleLearner.extract(thread, scene) { reply ->
             db.isAutomatedReply(threadId, reply)
         }
