@@ -149,6 +149,9 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     service.pendingIncomingVoiceBubbles()
                 override fun markPrivateContactOpened(contactKey: String, name: String) = service.markPrivateContactOpened(contactKey, name)
                 override fun hasUncertainSendAttempts(name: String): Boolean = service.hasUncertainSendAttempts(name)
+                override fun pendingReplyBatch(name: String): PendingReplyBatch? = service.pendingReplyBatch(name)
+                override fun cancelPendingReplyBatch(name: String, eventAnchor: String) =
+                    service.cancelPendingReplyBatch(name, eventAnchor)
                 override fun unseenIncomingEvents(
                     name: String,
                     thread: List<Pair<String, String>>,
@@ -177,6 +180,11 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     incomingMessages: List<String>,
                     reply: String,
                 ) = service.recordAutomatedInteraction(contactName, incomingMessages, reply)
+                override fun recordAutomatedInteraction(
+                    contactName: String,
+                    incomingMessages: List<String>,
+                    replies: List<String>,
+                ) = service.recordAutomatedInteraction(contactName, incomingMessages, replies)
                 override fun recordHistory(contactName: String, context: String, reply: String) {
                     service.historyDb?.record(contactName, context, reply)
                 }
