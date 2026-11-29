@@ -43,7 +43,7 @@ data class PendingReplyBatch(
 )
 
 class ConversationMemoryDatabase(context: Context) :
-    SQLiteOpenHelper(context, "conversation_memory.db", null, 4) {
+    SQLiteOpenHelper(context, "conversation_memory.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -87,6 +87,10 @@ class ConversationMemoryDatabase(context: Context) :
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_send_attempt_batch ON send_attempts(thread_id, batch_key, part_index)")
             createReplySendBatches(db)
         }
+        if (oldVersion in 3 until 5) {
+            // Old attempts have no reliable per-body baseline. Keep them manual-review-only.
+            db.execSQL("ALTER TABLE send_attempts ADD COLUMN body_occurrence_baseline INTEGER NOT NULL DEFAULT -1")
+        }
     }
 
     private fun createReliabilityTables(db: SQLiteDatabase) {
@@ -102,7 +106,8 @@ class ConversationMemoryDatabase(context: Context) :
             "CREATE TABLE IF NOT EXISTS send_attempts (" +
                 "send_key TEXT PRIMARY KEY, thread_id TEXT NOT NULL, scene TEXT NOT NULL, " +
                 "body_hash TEXT NOT NULL, event_anchor TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, " +
-                "outgoing_baseline INTEGER NOT NULL DEFAULT 0, batch_key TEXT NOT NULL DEFAULT '', " +
+                "outgoing_baseline INTEGER NOT NULL DEFAULT 0, body_occurrence_baseline INTEGER NOT NULL DEFAULT -1, " +
+                "batch_key TEXT NOT NULL DEFAULT '', " +
                 "part_index INTEGER NOT NULL DEFAULT 0, part_count INTEGER NOT NULL DEFAULT 1, " +
                 "updated_at INTEGER NOT NULL)",
         )
@@ -255,25 +260,32 @@ class ConversationMemoryDatabase(context: Context) :
         bodyHash: String,
         eventAnchor: String,
         outgoingBaseline: Int,
+        bodyOccurrenceBaseline: Int = 0,
         batchKey: String = "",
         partIndex: Int = 0,
         partCount: Int = 1,
     ): SendAttemptReservation {
         val db = writableDatabase
-        var result = SendAttemptReservation(SendAttemptDisposition.READY, outgoingBaseline)
+        var result = SendAttemptReservation(
+            SendAttemptDisposition.READY,
+            outgoingBaseline,
+            bodyOccurrenceBaseline,
+        )
         db.beginTransaction()
         try {
             var existingState: String? = null
             var storedBodyHash = ""
             var storedBaseline = outgoingBaseline
+            var storedBodyOccurrenceBaseline = bodyOccurrenceBaseline
             db.rawQuery(
-                "SELECT state, body_hash, outgoing_baseline FROM send_attempts WHERE send_key=? LIMIT 1",
+                "SELECT state, body_hash, outgoing_baseline, body_occurrence_baseline FROM send_attempts WHERE send_key=? LIMIT 1",
                 arrayOf(sendKey),
             ).use { cursor ->
                 if (cursor.moveToFirst()) {
                     existingState = cursor.getString(0)
                     storedBodyHash = cursor.getString(1)
                     storedBaseline = cursor.getInt(2)
+                    storedBodyOccurrenceBaseline = cursor.getInt(3)
                 }
             }
             if (existingState == null) {
@@ -285,29 +297,48 @@ class ConversationMemoryDatabase(context: Context) :
                     put("event_anchor", eventAnchor)
                     put("state", "PREPARED")
                     put("outgoing_baseline", outgoingBaseline)
+                    put("body_occurrence_baseline", bodyOccurrenceBaseline)
                     put("batch_key", batchKey)
                     put("part_index", partIndex.coerceAtLeast(0))
                     put("part_count", partCount.coerceAtLeast(1))
                     put("updated_at", System.currentTimeMillis())
                 }
                 db.insertWithOnConflict("send_attempts", null, values, SQLiteDatabase.CONFLICT_IGNORE)
-                result = SendAttemptReservation(SendAttemptDisposition.READY, outgoingBaseline)
+                result = SendAttemptReservation(
+                    SendAttemptDisposition.READY,
+                    outgoingBaseline,
+                    bodyOccurrenceBaseline,
+                )
             } else if (existingState == "PREPARED") {
                 if (storedBodyHash != bodyHash) {
                     val values = ContentValues().apply {
                         put("body_hash", bodyHash)
+                        put("body_occurrence_baseline", bodyOccurrenceBaseline)
                         put("batch_key", batchKey)
                         put("part_index", partIndex.coerceAtLeast(0))
                         put("part_count", partCount.coerceAtLeast(1))
                         put("updated_at", System.currentTimeMillis())
                     }
                     db.update("send_attempts", values, "send_key=?", arrayOf(sendKey))
+                    storedBodyOccurrenceBaseline = bodyOccurrenceBaseline
                 }
-                result = SendAttemptReservation(SendAttemptDisposition.READY, storedBaseline)
+                result = SendAttemptReservation(
+                    SendAttemptDisposition.READY,
+                    storedBaseline,
+                    storedBodyOccurrenceBaseline,
+                )
             } else {
                 val disposition = if (storedBodyHash != bodyHash) SendAttemptDisposition.UNCERTAIN
-                    else SendAttemptPolicy.disposition(existingState, storedBaseline, storedBaseline)
-                result = SendAttemptReservation(disposition, storedBaseline)
+                    else SendAttemptPolicy.disposition(
+                        existingState,
+                        bodyOccurrenceBaseline,
+                        storedBodyOccurrenceBaseline,
+                    )
+                result = SendAttemptReservation(
+                    disposition,
+                    storedBaseline,
+                    storedBodyOccurrenceBaseline,
+                )
             }
             db.delete(
                 "send_attempts", "state='CONFIRMED' AND updated_at < ?",
@@ -448,12 +479,17 @@ class ConversationMemoryDatabase(context: Context) :
     }
 
     /** Update the per-bubble baseline immediately before its send click. */
-    fun updateSendAttemptBaseline(sendKey: String, outgoingBaseline: Int) {
+    fun updateSendAttemptBaseline(
+        sendKey: String,
+        outgoingBaseline: Int,
+        bodyOccurrenceBaseline: Int,
+    ) {
         if (sendKey.isBlank()) return
         writableDatabase.update(
             "send_attempts",
             ContentValues().apply {
                 put("outgoing_baseline", outgoingBaseline.coerceAtLeast(0))
+                put("body_occurrence_baseline", bodyOccurrenceBaseline.coerceAtLeast(0))
                 put("updated_at", System.currentTimeMillis())
             },
             "send_key=? AND state='PREPARED'",
@@ -539,17 +575,32 @@ class ConversationMemoryDatabase(context: Context) :
         ).use { return it.moveToFirst() }
     }
 
-    fun resolveUncertainSendAttempts(threadId: String, wasSent: Boolean) {
+    fun resolveUncertainSendAttempts(
+        threadId: String,
+        wasSent: Boolean,
+        scene: ReplyScene = ReplyScene.CHAT,
+        batchKey: String? = null,
+    ) {
         if (threadId.isBlank()) return
         val targetState = if (wasSent) "CONFIRMED" else "PREPARED"
+        val selection = if (!batchKey.isNullOrBlank()) {
+            "thread_id=? AND scene=? AND batch_key=? AND state IN ('CLICKED','UNCERTAIN')"
+        } else {
+            "thread_id=? AND scene=? AND batch_key='' AND state IN ('CLICKED','UNCERTAIN')"
+        }
+        val args = if (!batchKey.isNullOrBlank()) {
+            arrayOf(threadId, scene.name, batchKey)
+        } else {
+            arrayOf(threadId, scene.name)
+        }
         writableDatabase.update(
             "send_attempts",
             ContentValues().apply {
                 put("state", targetState)
                 put("updated_at", System.currentTimeMillis())
             },
-            "thread_id=? AND state IN ('CLICKED','UNCERTAIN')",
-            arrayOf(threadId),
+            selection,
+            args,
         )
         // Do not complete a multi-bubble batch here. The user confirms only the
         // uncertain bubble; the queue will resume any remaining PREPARED bubbles.
