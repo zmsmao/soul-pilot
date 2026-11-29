@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
@@ -31,8 +32,18 @@ data class ConversationContactSummary(
     val lastScene: String,
 )
 
+/** Persisted multi-bubble reply used to resume a partially sent batch after interruption. */
+data class PendingReplyBatch(
+    val batchKey: String,
+    val threadId: String,
+    val scene: String,
+    val eventAnchor: String,
+    val messages: List<String>,
+    val state: String,
+)
+
 class ConversationMemoryDatabase(context: Context) :
-    SQLiteOpenHelper(context, "conversation_memory.db", null, 3) {
+    SQLiteOpenHelper(context, "conversation_memory.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -69,6 +80,12 @@ class ConversationMemoryDatabase(context: Context) :
             )
         }
         if (oldVersion < 3) createReliabilityTables(db)
+        if (oldVersion in 3 until 4) {
+            db.execSQL("ALTER TABLE send_attempts ADD COLUMN batch_key TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE send_attempts ADD COLUMN part_index INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE send_attempts ADD COLUMN part_count INTEGER NOT NULL DEFAULT 1")
+            createReplySendBatches(db)
+        }
     }
 
     private fun createReliabilityTables(db: SQLiteDatabase) {
@@ -84,9 +101,23 @@ class ConversationMemoryDatabase(context: Context) :
             "CREATE TABLE IF NOT EXISTS send_attempts (" +
                 "send_key TEXT PRIMARY KEY, thread_id TEXT NOT NULL, scene TEXT NOT NULL, " +
                 "body_hash TEXT NOT NULL, event_anchor TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, " +
-                "outgoing_baseline INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)",
+                "outgoing_baseline INTEGER NOT NULL DEFAULT 0, batch_key TEXT NOT NULL DEFAULT '', " +
+                "part_index INTEGER NOT NULL DEFAULT 0, part_count INTEGER NOT NULL DEFAULT 1, " +
+                "updated_at INTEGER NOT NULL)",
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_send_attempt_state_time ON send_attempts(state, updated_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_send_attempt_batch ON send_attempts(thread_id, batch_key, part_index)")
+        createReplySendBatches(db)
+    }
+
+    private fun createReplySendBatches(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS send_batches (" +
+                "batch_key TEXT PRIMARY KEY, thread_id TEXT NOT NULL, scene TEXT NOT NULL, " +
+                "event_anchor TEXT NOT NULL DEFAULT '', messages_json TEXT NOT NULL, " +
+                "part_count INTEGER NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_send_batches_thread_state ON send_batches(thread_id, scene, state, updated_at)")
     }
 
     /** Nickname-only history lookup remains for legacy replay surfaces, not live retrieval. */
