@@ -542,8 +542,7 @@ class ConversationMemoryDatabase(context: Context) :
     fun resolveUncertainSendAttempts(threadId: String, wasSent: Boolean) {
         if (threadId.isBlank()) return
         val targetState = if (wasSent) "CONFIRMED" else "PREPARED"
-        val db = writableDatabase
-        db.update(
+        writableDatabase.update(
             "send_attempts",
             ContentValues().apply {
                 put("state", targetState)
@@ -552,17 +551,8 @@ class ConversationMemoryDatabase(context: Context) :
             "thread_id=? AND state IN ('CLICKED','UNCERTAIN')",
             arrayOf(threadId),
         )
-        if (wasSent) {
-            db.update(
-                "send_batches",
-                ContentValues().apply {
-                    put("state", "COMPLETED")
-                    put("updated_at", System.currentTimeMillis())
-                },
-                "thread_id=? AND state='PENDING'",
-                arrayOf(threadId),
-            )
-        }
+        // Do not complete a multi-bubble batch here. The user confirms only the
+        // uncertain bubble; the queue will resume any remaining PREPARED bubbles.
     }
 
     fun markSendAttemptClicked(sendKey: String) = updateSendAttemptState(sendKey, "CLICKED")
