@@ -45,7 +45,7 @@ object ReplyPipelinePolicy {
     const val WRITER_BUDGET_MS = 35_000L
     const val REVIEWER_BUDGET_MS = 25_000L
     const val MAX_REPLY_MESSAGES = 5
-    const val MAX_MESSAGE_CODE_POINTS = 16
+    const val MAX_MESSAGE_CODE_POINTS = 12
 
     fun stageDeadline(
         nowElapsedMs: Long,
@@ -96,7 +96,7 @@ object ReplyPipelinePolicy {
     fun replyOutputInstructions(): String = """
         本任务使用程序解析的结构化输出；覆盖通用的“直接输出聊天正文”格式要求，但不改变聊天策略。只输出一个 JSON 对象：{"messages":["短句一","短句二"]}，不要附加解释。
         最终回复必须采用短消息数组，不输出长段落。messages 必须有 1 到 $MAX_REPLY_MESSAGES 条，每条都是一个独立聊天气泡；每条最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符（标点和表情也计入），绝不能超长。
-        通常一条约 6 到 12 个字符；通常优先生成 1 到 3 条，只有确有多个独立回应点时才用到 4 到 5 条。够短就停，不要人为拆碎完整意思，也不要为了凑数量补话。每个气泡只表达一个小意思，避免把解释、总结、转折和追问塞进同一条。
+        通常约 4 到 9 个字，能更短就更短；通常优先生成 1 到 3 条，只有确有多个独立回应点时才用到 4 到 5 条。够短就停，不要人为拆碎完整意思，也不要为了凑数量补话。每个气泡只表达一个小意思，避免把解释、总结、转折和追问塞进同一条。
         可在合适时使用一个常见表情符号，如 😂 😅 🙂 🤣 🥹 🤔 🙃；不必每条都带，更不能连续堆表情。
         不要使用编号、角色标签、引号、Markdown 或 JSON 以外的说明。若一条短句表达不完，拆成 2 到 5 条自然接续的短气泡；没有必要就只发 1 条。
     """.trimIndent()
