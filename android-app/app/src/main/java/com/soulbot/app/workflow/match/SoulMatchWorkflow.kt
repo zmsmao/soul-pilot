@@ -158,7 +158,10 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
                             host.context,
                             "soul-match no-reply decision discarded; reason=incoming_changed_after_review",
                         )
-                        return host.replyToCurrentConversation(contactName, seen)
+                        return host.replyToCurrentConversation(
+                            contactName, seen,
+                            maxMessages = if (replyingToMessage) ReplyPipelinePolicy.MAX_REPLY_MESSAGES else 1,
+                        )
                     }
                     seen.markNoReplyRequiredEvents(
                         host.memoryThreadId(contactName),
@@ -185,7 +188,10 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             if (host.currentConversationHasChanged(contactName, thread) ||
                 host.currentIncomingMessageKeys(contactName).joinToString(",") != eventAnchor
             ) {
-                return host.replyToCurrentConversation(contactName, seen)
+                return host.replyToCurrentConversation(
+                            contactName, seen,
+                            maxMessages = if (replyingToMessage) ReplyPipelinePolicy.MAX_REPLY_MESSAGES else 1,
+                        )
             }
             seen.retryEvents(host.memoryThreadId(contactName), newIncomingEvents, "generation_failed")
             RuntimeLog.record(host.context, "soul-match reply generation exhausted")
@@ -211,7 +217,10 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
         ) {
             host.setNextStep("收到更新消息，重新按最新内容准备回复", ConversationTiming.MESSAGE_SETTLE_MS)
             if (host.isOnChat() && host.isExpectedConversation(contactName)) {
-                return host.replyToCurrentConversation(contactName, seen)
+                return host.replyToCurrentConversation(
+                            contactName, seen,
+                            maxMessages = if (replyingToMessage) ReplyPipelinePolicy.MAX_REPLY_MESSAGES else 1,
+                        )
             }
             if (replyingToMessage) seen.retryEvents(host.memoryThreadId(contactName), newIncomingEvents, "snapshot_changed_before_send")
             return false
@@ -261,7 +270,10 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             host.currentIncomingMessageKeys(contactName).joinToString(",") != eventAnchor
         ) {
             RuntimeLog.record(host.context, "soul match reply regenerated; reason=incoming_changed_before_send")
-            return host.replyToCurrentConversation(contactName, seen)
+            return host.replyToCurrentConversation(
+                            contactName, seen,
+                            maxMessages = if (replyingToMessage) ReplyPipelinePolicy.MAX_REPLY_MESSAGES else 1,
+                        )
         } else {
             host.setNextStep("匹配开场发送失败，返回星球页避免重复处理", 1200)
             host.gotoSoulPlanet()
