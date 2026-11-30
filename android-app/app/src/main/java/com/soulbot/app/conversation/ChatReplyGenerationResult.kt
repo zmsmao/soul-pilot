@@ -5,7 +5,7 @@ package com.soulbot.app.conversation
  * sent to Soul; the action label helps validate whether a batch has distinct,
  * coherent conversational moves.
  */
-internal enum class ReplyMessageAction(val wireValue: String) {
+enum class ReplyMessageAction(val wireValue: String) {
     REACT("react"),
     ANSWER("answer"),
     SHARE("share"),
@@ -19,7 +19,7 @@ internal enum class ReplyMessageAction(val wireValue: String) {
     }
 }
 
-internal data class ReplyBubble(
+data class ReplyBubble(
     val action: ReplyMessageAction,
     val text: String,
 )
