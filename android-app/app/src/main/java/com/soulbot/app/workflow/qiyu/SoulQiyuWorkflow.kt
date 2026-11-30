@@ -169,7 +169,13 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         if (QiyuConversationPolicy.shouldWaitForHistory(thread, host.hasConversationHistory(contactName, ReplyScene.QIYU))) {
             return deferQiyu(session, "stored_history_not_visible", "奇遇铃已有本地记录，但页面内容尚未读到")
         }
-        val route = OpeningConversationRoute.action(thread, host.hasConversationHistory(contactName, ReplyScene.QIYU))
+        val hasConversationHistory = host.hasConversationHistory(contactName, ReplyScene.QIYU)
+        val firstContactMessageLimit = if (hasConversationHistory) {
+            ReplyPipelinePolicy.MAX_REPLY_MESSAGES
+        } else {
+            1
+        }
+        val route = OpeningConversationRoute.action(thread, hasConversationHistory)
         host.learnFromManualReplies(contactName, thread, ReplyScene.QIYU)
         val pendingCount = OpeningConversationRoute.pendingIncoming(thread).size
         val pendingEvents = host.unseenIncomingEvents(contactName, thread, qiyuSeen, pendingCount)
@@ -195,7 +201,10 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         val replying = route == OpeningConversationAction.REPLY
         val eventAnchor = host.currentIncomingMessageKeys(contactName).joinToString(",")
         val generationResult = if (replying) {
-            host.generateValidatedChatReply(contactName, thread, pending, ReplyScene.QIYU)
+            host.generateValidatedChatReply(
+                contactName, thread, pending, ReplyScene.QIYU,
+                maxMessages = firstContactMessageLimit,
+            )
         } else null
         val finalReply = if (replying) {
             when (generationResult) {
