@@ -50,6 +50,65 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun incompleteBatchRetriesOnlyWhileTheSameChatAndSendStateAreSafe() {
+        assertTrue(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                sendUncertain = false,
+                completedAttempts = 1,
+            ),
+        )
+        assertTrue(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                sendUncertain = false,
+                completedAttempts = 2,
+            ),
+        )
+        assertEquals(3, ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS)
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                sendUncertain = false,
+                completedAttempts = 3,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                sendUncertain = true,
+                completedAttempts = 1,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = false,
+                sendUncertain = false,
+                completedAttempts = 1,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = false,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                sendUncertain = false,
+                completedAttempts = 1,
+            ),
+        )
+    }
+
+    @Test
     fun contextualShortReplyUsesReviewer() {
         assertEquals(
             ReplyGenerationDepth.REVIEW,
