@@ -133,7 +133,7 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
                         host.context,
                         "greeting no-reply decision discarded; reason=incoming_changed_after_review",
                     )
-                    return host.replyToCurrentConversation(name, seen)
+                    return host.replyToCurrentConversation(name, seen, maxMessages = 1)
                 }
                 seen.markNoReplyRequiredEvents(
                     host.memoryThreadId(name),
@@ -156,7 +156,7 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
             if (host.isExpectedConversation(name) &&
                 host.currentIncomingMessageKeys(name).joinToString(",") != greetingEventKey
             ) {
-                return host.replyToCurrentConversation(name, seen)
+                return host.replyToCurrentConversation(name, seen, maxMessages = 1)
             }
             seen.retryEvents(host.memoryThreadId(name), newEvents, "generation_failed")
             host.setNextStep("招呼回复生成失败，返回列表避免卡住", 1200)
@@ -184,7 +184,7 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
             host.currentIncomingMessageKeys(name).joinToString(",") != greetingEventKey
         ) {
             RuntimeLog.record(host.context, "greeting reply regenerated; reason=incoming_changed_before_send")
-            return host.replyToCurrentConversation(name, seen)
+            return host.replyToCurrentConversation(name, seen, maxMessages = 1)
         } else {
             seen.markUncertainEvents(host.memoryThreadId(name), newEvents, "send_not_confirmed")
             host.setNextStep("给 $name 的消息未发出，本轮不再重复进入", 1500)
