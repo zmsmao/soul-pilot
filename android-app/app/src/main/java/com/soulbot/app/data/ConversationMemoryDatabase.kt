@@ -574,7 +574,7 @@ class ConversationMemoryDatabase(context: Context) :
     fun hasUncertainSendAttempts(threadId: String): Boolean {
         if (threadId.isBlank()) return false
         readableDatabase.rawQuery(
-            "SELECT 1 FROM send_attempts WHERE thread_id=? AND state IN ('CLICKED','UNCERTAIN','RETRY_CLICKED') LIMIT 1",
+            "SELECT 1 FROM send_attempts WHERE thread_id=? AND state IN ('CLICKED','UNCERTAIN','CLICK_REJECTED','RETRY_CLICKED') LIMIT 1",
             arrayOf(threadId),
         ).use { return it.moveToFirst() }
     }
@@ -615,6 +615,7 @@ class ConversationMemoryDatabase(context: Context) :
     fun markSendAttemptUncertain(sendKey: String) = updateSendAttemptState(sendKey, "UNCERTAIN")
     fun markSendAttemptConfirmed(sendKey: String) = updateSendAttemptState(sendKey, "CONFIRMED")
     fun markSendAttemptExhausted(sendKey: String) = updateSendAttemptState(sendKey, "EXHAUSTED")
+    fun markSendAttemptClickRejected(sendKey: String) = updateSendAttemptState(sendKey, "CLICK_REJECTED")
 
     /** Atomically spend the single retry token; it cannot be acquired a second time. */
     fun prepareSendAttemptRetry(sendKey: String): Boolean {
@@ -631,10 +632,12 @@ class ConversationMemoryDatabase(context: Context) :
     }
 
     private fun updateSendAttemptState(sendKey: String, state: String) {
-        if (state !in setOf("PREPARED", "CLICKED", "UNCERTAIN", "CONFIRMED", "EXHAUSTED")) return
+        if (state !in setOf("PREPARED", "CLICKED", "UNCERTAIN", "CLICK_REJECTED", "CONFIRMED", "EXHAUSTED")) return
         val expression = when (state) {
             "CLICKED" ->
                 "CASE WHEN state='RETRY_PREPARED' THEN 'RETRY_CLICKED' ELSE 'CLICKED' END"
+            "CLICK_REJECTED" ->
+                "CASE WHEN state='RETRY_CLICKED' THEN 'EXHAUSTED' ELSE 'CLICK_REJECTED' END"
             "PREPARED", "UNCERTAIN" ->
                 "CASE WHEN state IN ('RETRY_PREPARED','RETRY_CLICKED') THEN 'EXHAUSTED' ELSE '$state' END"
             else -> "'$state'"
