@@ -262,8 +262,8 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 is ChatReplyGenerationResult.ReadyToSend -> {
                     val messages = generationResult.messages
                     val reply = generationResult.text
-                    if (messages.isEmpty() || reply.isBlank() ||
-                        ReplyPipelinePolicy.replyMessagesValidationError(messages) != null
+                    if (generationResult.bubbles.isEmpty() || reply.isBlank() ||
+                        ReplyPipelinePolicy.replyBubblesValidationError(generationResult.bubbles) != null
                     ) {
                         host.gotoChatList()
                         return PrivateChatTaskResult.RETRY
