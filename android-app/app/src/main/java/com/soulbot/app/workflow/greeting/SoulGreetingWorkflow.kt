@@ -120,7 +120,7 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
             return false
         }
         val greetingEventKey = host.currentIncomingMessageKeys(name).joinToString(",")
-        val generationResult = host.generateValidatedChatReply(name, thread, new)
+        val generationResult = host.generateValidatedChatReply(name, thread, new, maxMessages = 1)
         val generatedMessages = (generationResult as? ChatReplyGenerationResult.ReadyToSend)
             ?.messages.orEmpty()
         val reply = when (generationResult) {
