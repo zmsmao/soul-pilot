@@ -36,7 +36,7 @@ internal interface SoulQiyuHost : SoulWorkflowHost {
     fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int
     fun visibleTitleTexts(): List<String>
     fun readQiyuSignature(): String
-    fun generateValidatedChatReply(contactName: String, thread: List<Pair<String, String>>, focusIncoming: List<String>, scene: ReplyScene): ChatReplyGenerationResult?
+    fun generateValidatedChatReply(contactName: String, thread: List<Pair<String, String>>, focusIncoming: List<String>, scene: ReplyScene, maxMessages: Int): ChatReplyGenerationResult?
     fun generateValidatedOpening(action: String, context: OpeningContext): String?
     fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>?
     fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo>
