@@ -251,9 +251,17 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                         return PrivateChatTaskResult.RETRY
                     }
 
+                    RuntimeLog.record(
+                        host.context,
+                        "contact reply dispatch; contactId=$contactId; bubbles=${messages.size}; " +
+                            "codePoints=${messages.joinToString(",") { it.codePointCount(0, it.length).toString() }}",
+                    )
                     val sent = host.send(reply, expectedContact = name, expectedEventAnchor = eventAnchor)
                     if (sent) {
-                        RuntimeLog.record(host.context, "contact reply confirmed; contactId=$contactId")
+                        RuntimeLog.record(
+                            host.context,
+                            "contact reply confirmed; contactId=$contactId; bubbles=${messages.size}",
+                        )
                         host.recordAutomatedInteraction(name, focusIncoming, messages)
                         host.recordHistory(name, focusIncoming.last(), reply)
                         host.gotoChatList()
@@ -268,11 +276,17 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                         continue@replyCycle
                     }
 
-                    val result = if (host.hasUncertainSendAttempts(name)) {
+                    val uncertain = host.hasUncertainSendAttempts(name)
+                    val result = if (uncertain) {
                         PrivateChatTaskResult.VERIFY_SEND
                     } else {
                         PrivateChatTaskResult.RETRY
                     }
+                    RuntimeLog.record(
+                        host.context,
+                        "contact reply batch incomplete; contactId=$contactId; " +
+                            "generatedBubbles=${messages.size}; uncertain=$uncertain; result=$result",
+                    )
                     host.setNextStep(
                         if (result == PrivateChatTaskResult.VERIFY_SEND) "$name 发送结果不明确，等待确认"
                         else "$name 发送操作失败，保留任务重试",
