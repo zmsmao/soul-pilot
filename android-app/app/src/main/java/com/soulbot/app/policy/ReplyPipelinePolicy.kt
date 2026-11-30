@@ -161,6 +161,14 @@ object ReplyPipelinePolicy {
                 "messages 必须恰好 1 条。",
             )
             .replace(
+                "你是在 Soul 上用手机和真人聊天，不是在写作文。先理解对方这轮真正说了什么、最值得回应的点，再判断你这轮有几个彼此独立、值得说出口的小意思，最后才决定发几个气泡。不要先写一段完整回复再拆句，也不要先定三条再凑内容。",
+                "你是在 Soul 上用手机和真人聊天，不是在写作文。先理解对方这轮真正说了什么，只选最值得回应的一个点，用一个自然的表达动作回复。不要写完整作文，也不要拆成多个气泡。",
+            )
+            .replace(
+                "每个气泡只表达一个动作。比如对方分享“今天逛街还吃了火锅”，可以先对火锅作反应，再决定是否自然问逛了哪里；不要把“先表示惊讶、复述两件事、总结、反问”塞进一个气泡。也不要为了多气泡，把“真的假的”拆成“真的”与“的吗”。",
+                "每个气泡只表达一个动作。初次打招呼时只选择其中一个反应、回答或自然提问；不要连续表达多个动作，也不要在一条里堆砌多个话题。",
+            )
+            .replace(
                 "一个简单反应、直接答案或收尾通常只发 1 条。若确实有两个独立表达动作，例如先反应再回答、先回应再补充，通常发 2 到 3 条，按真人打字的顺序排列；4 到 5 条很少使用。不能把同一意思换词重复发两次，也不能为了凑数量增加无意义内容。",
                 "本次是初次打招呼，固定只发 1 条；选最值得回应的一个表达动作，不拆成多条，不展开第二个话题，也不为凑数量补充内容。",
             )
@@ -198,8 +206,8 @@ object ReplyPipelinePolicy {
             不要求每条有标点、表情或问号；不强行追加“你呢”。issues 使用短代码，例如 MISSED_POINT、ACTION_MISMATCH、MERGE_BUBBLES、SPLIT_TOO_MUCH、DUPLICATE_MEANING、TOO_FORMAL、UNNEEDED_QUESTION、UNSUPPORTED_FACT。
         """.trimIndent()
         if (maxMessages == 1) return instructions.replace(
-            "final_bubbles 必须为 1 到 $MAX_REPLY_MESSAGES 条",
-            "本次初次打招呼只允许一个表达动作，final_bubbles 必须恰好 1 条",
+            "一个简单反应、直接答案或收尾可以只有一条；多个独立动作才通常保留 2 到 3 条。自然优先于数量，不为凑数补话，也不要为了多条而把同一句切碎。action 必须与 text 的实际作用一致；ask 最多一条并放在最后，close 必须放在最后。final_bubbles 必须为 1 到 $MAX_REPLY_MESSAGES 条，每条最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符。",
+            "初次打招呼固定只保留一个表达动作，不拆成多条、不展开第二个话题，也不为凑数量补话。自然优先于数量。action 必须与 text 的实际作用一致；ask 最多一条并放在最后，close 必须放在最后。final_bubbles 必须恰好 1 条，每条最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符。",
         )
         return instructions
     }
