@@ -192,8 +192,11 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
 
             // This anchor is used only by the existing send idempotency guard; it is not queued.
             val eventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
+            val maxMessages = ReplyPipelinePolicy.maxMessagesForContact(
+                host.hasConversationHistory(name) || thread.any { it.first == "out" },
+            )
             val generationResult = host.generateValidatedChatReply(
-                name, thread, focusIncoming, maxMessages = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+                name, thread, focusIncoming, maxMessages = maxMessages,
             )
             when (generationResult) {
                 is ChatReplyGenerationResult.NoReplyRequired -> {
