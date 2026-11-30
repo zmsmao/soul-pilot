@@ -72,8 +72,6 @@ internal class SoulAutomationCoordinator(
                     contactQueue.complete(task.contactKey, ContactTaskOutcome.NO_REPLY)
                 PrivateChatTaskResult.RETRY ->
                     contactQueue.retry(task.contactKey, "private_chat_processing_failed")
-                PrivateChatTaskResult.VERIFY_SEND ->
-                    contactQueue.markSendUncertain(task.contactKey, "send_result_requires_confirmation")
             }
             RuntimeLog.record(
                 context,
@@ -86,8 +84,6 @@ internal class SoulAutomationCoordinator(
             if (task == null) {
                 val refreshed = contactQueue.peekHead()
                 when (refreshed?.state) {
-                    ContactTaskState.VERIFY_SEND ->
-                        host.setNextStep(refreshed.displayName + " 发送结果待确认，队列暂停", 10_000)
                     ContactTaskState.RETRY_WAIT ->
                         host.setNextStep(refreshed.displayName + " 等待重试", 3_000)
                     ContactTaskState.PROCESSING ->
@@ -286,10 +282,6 @@ internal class SoulAutomationCoordinator(
                         }
                         if (head != null) {
                             when (head.state) {
-                                ContactTaskState.VERIFY_SEND -> {
-                                    host.setNextStep(head.displayName + " 发送结果待确认，等待人工确认", 10_000)
-                                    host.sleep(2_000)
-                                }
                                 ContactTaskState.PROCESSING -> {
                                     host.setNextStep(head.displayName + " 任务正在处理", 1_000)
                                     host.sleep(1_000)
