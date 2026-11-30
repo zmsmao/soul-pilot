@@ -28,6 +28,7 @@ internal interface SoulPrivateChatHost : SoulWorkflowHost {
         pendingCount: Int,
     ): List<ConversationIncomingEvent>
     fun markPrivateContactOpened(contactKey: String, name: String)
+    fun hasConversationHistory(name: String): Boolean
     fun hasUncertainSendAttempts(name: String): Boolean
     fun pendingReplyBatch(name: String): PendingReplyBatch?
     fun cancelPendingReplyBatch(name: String, eventAnchor: String)
