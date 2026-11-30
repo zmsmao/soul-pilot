@@ -113,7 +113,7 @@ internal object ConversationStatePolicy {
         Regex("""(哈哈|嘿嘿|笑死|笑哭|😂|🤣|hhh|hahaha)""", RegexOption.IGNORE_CASE).containsMatchIn(value)
 }
 
-internal enum class SendAttemptDisposition { READY, RETRY_READY, ALREADY_CONFIRMED, UNCERTAIN }
+internal enum class SendAttemptDisposition { READY, RETRY_READY, ALREADY_CONFIRMED, UNCERTAIN, EXHAUSTED }
 
 internal data class SendAttemptReservation(
     val disposition: SendAttemptDisposition,
@@ -129,12 +129,19 @@ internal object SendAttemptPolicy {
     ): SendAttemptDisposition = when (state) {
         "CONFIRMED" -> SendAttemptDisposition.ALREADY_CONFIRMED
         "RETRY_PREPARED" -> SendAttemptDisposition.RETRY_READY
-        "CLICKED", "UNCERTAIN", "CLICK_REJECTED", "RETRY_CLICKED", "EXHAUSTED" -> if (
+        "CLICKED", "UNCERTAIN", "CLICK_REJECTED" -> if (
             bodyOccurrenceBaseline >= 0 && bodyOccurrenceCount > bodyOccurrenceBaseline
         ) {
             SendAttemptDisposition.ALREADY_CONFIRMED
         } else {
             SendAttemptDisposition.UNCERTAIN
+        }
+        "RETRY_CLICKED", "EXHAUSTED" -> if (
+            bodyOccurrenceBaseline >= 0 && bodyOccurrenceCount > bodyOccurrenceBaseline
+        ) {
+            SendAttemptDisposition.ALREADY_CONFIRMED
+        } else {
+            SendAttemptDisposition.EXHAUSTED
         }
         else -> SendAttemptDisposition.READY
     }

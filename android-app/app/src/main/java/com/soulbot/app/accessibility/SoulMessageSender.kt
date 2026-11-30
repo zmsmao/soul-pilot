@@ -137,6 +137,16 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                         RuntimeLog.record(host.context, "message bubble skipped; reason=already_confirmed; part=${i + 1}")
                         continue
                     }
+                    SendAttemptDisposition.EXHAUSTED -> {
+                        // The single retry click was already consumed. Reconciliation above
+                        // has had its final chance to detect a delayed outgoing bubble.
+                        host.memoryDatabase?.markSendAttemptExhausted(durablePartKey)
+                        RuntimeLog.record(
+                            host.context,
+                            "message send stopped; reason=retry_exhausted; part=${i + 1}",
+                        )
+                        return false
+                    }
                     SendAttemptDisposition.UNCERTAIN -> {
                         if (reservation.bodyOccurrenceBaseline >= 0 &&
                             host.outgoingOccurrenceCount(piece) > reservation.bodyOccurrenceBaseline

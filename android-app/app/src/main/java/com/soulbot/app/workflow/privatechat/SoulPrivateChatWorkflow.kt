@@ -66,8 +66,10 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
     }
 
     /**
-     * Retry the same persisted batch in the current chat when no click is uncertain.
-     * SoulMessageSender skips confirmed bubbles, so retrying cannot resend a confirmed part.
+     * Retry the same persisted batch in the current chat at most once per bubble.
+     * Uncertain clicks are reconciled against persisted per-body baselines; the one-time
+     * retry token prevents a third click, including after process restart. Confirmed bubbles
+     * are skipped, and the exhausted terminal state releases the contact task as a failure.
      */
     private fun sendBatchWithRetry(
         name: String,

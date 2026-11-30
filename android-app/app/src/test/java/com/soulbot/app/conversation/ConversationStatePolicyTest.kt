@@ -129,6 +129,23 @@ class SendAttemptPolicyTest {
         assertFalse(SendAttemptPolicy.canPrepareRetry("CLICKED", -1))
     }
 
+    @Test fun exhaustedAttemptCanOnlyBeReconciledAndNeverRetriedAgain() {
+        assertEquals(
+            SendAttemptDisposition.EXHAUSTED,
+            SendAttemptPolicy.disposition("EXHAUSTED", 0, 0),
+        )
+        assertEquals(
+            SendAttemptDisposition.EXHAUSTED,
+            SendAttemptPolicy.disposition("RETRY_CLICKED", 0, 0),
+        )
+        assertEquals(
+            SendAttemptDisposition.ALREADY_CONFIRMED,
+            SendAttemptPolicy.disposition("EXHAUSTED", 1, 0),
+        )
+        assertFalse(SendAttemptPolicy.canPrepareRetry("EXHAUSTED", 0))
+        assertFalse(SendAttemptPolicy.canPrepareRetry("RETRY_CLICKED", 0))
+    }
+
     @Test fun oneRetryTokenSurvivesRestartButCannotBeConsumedTwice() {
         assertTrue(SendAttemptPolicy.canPrepareRetry("CLICKED", 0))
         assertTrue(SendAttemptPolicy.canPrepareRetry("UNCERTAIN", 2))
@@ -140,7 +157,7 @@ class SendAttemptPolicyTest {
             SendAttemptPolicy.disposition("RETRY_PREPARED", 0, 0),
         )
         assertEquals(
-            SendAttemptDisposition.UNCERTAIN,
+            SendAttemptDisposition.EXHAUSTED,
             SendAttemptPolicy.disposition("RETRY_CLICKED", 0, 0),
         )
         assertEquals("RETRY_CLICKED", SendAttemptPolicy.stateAfterClick("RETRY_PREPARED"))
