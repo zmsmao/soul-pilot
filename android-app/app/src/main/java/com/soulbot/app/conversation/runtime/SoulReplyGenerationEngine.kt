@@ -269,7 +269,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             "动态、签名或引力签原文：${context.content.take(1500)}\n" +
             "星座（弱背景，不推断性格）：${context.zodiac.take(100)}\n" +
             "系统匹配理由（不是对方的发言）：${context.matchReason.take(500)}\n" +
-            "资料到此结束。判断本轮有几个彼此独立、值得说出口的小意思；可以只发一条，也可以按自然打字顺序拆成多条短消息，不要求提问，也不要求把所有资料都用上。按系统要求输出结构化JSON。"
+            "资料到此结束。只选最值得回应的一个细节或话题，用一个动作组成一条简短消息；不要求提问，也不要求把所有资料都用上，不得拆成多个气泡。按系统要求输出结构化JSON。"
         val built = ConversationContextBuilder.build(
             baseSystemPrompt = baseSystemPrompt(),
             fragments = openingFragments,
