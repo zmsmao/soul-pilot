@@ -33,6 +33,7 @@ internal interface SoulGreetingHost : SoulWorkflowHost {
         contactName: String,
         thread: List<Pair<String, String>>,
         focusIncoming: List<String>,
+        maxMessages: Int,
     ): ChatReplyGenerationResult?
     fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean
     fun send(text: String, expectedContact: String, expectedEventAnchor: String): Boolean
