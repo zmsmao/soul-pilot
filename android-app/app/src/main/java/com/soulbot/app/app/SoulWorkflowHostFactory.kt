@@ -246,8 +246,9 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     contactName: String,
                     thread: List<Pair<String, String>>,
                     focusIncoming: List<String>,
+                    maxMessages: Int,
                 ): ChatReplyGenerationResult? =
-                    service.generateValidatedChatReply(contactName, thread, focusIncoming)
+                    service.generateValidatedChatReply(contactName, thread, focusIncoming, maxMessages = maxMessages)
                 override fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean =
                     service.replyToCurrentConversation(name, seen)
                 override fun send(text: String, expectedContact: String, expectedEventAnchor: String): Boolean =
