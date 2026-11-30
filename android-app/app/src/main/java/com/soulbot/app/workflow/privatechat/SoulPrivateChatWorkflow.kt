@@ -66,6 +66,53 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
         if (activeReplyName == name) activeReplyName = null
     }
 
+    /**
+     * Retry the same persisted batch in the current chat when no click is uncertain.
+     * SoulMessageSender skips confirmed bubbles, so retrying cannot resend a confirmed part.
+     */
+    private fun sendBatchWithRetry(
+        name: String,
+        text: String,
+        eventAnchor: String,
+        stillExpected: () -> Boolean,
+    ): Boolean {
+        repeat(MAX_BATCH_SEND_ATTEMPTS) { attempt ->
+            if (!host.isRunning || !host.isOnChat() || !stillExpected()) return false
+            if (host.currentIncomingMessageKeys(name).joinToString(",") != eventAnchor) return false
+
+            if (host.send(text, expectedContact = name, expectedEventAnchor = eventAnchor)) {
+                RuntimeLog.record(
+                    host.context,
+                    "reply batch fully confirmed; contactId=${DiagnosticIdentity.contactId(host.context, name)}; " +
+                        "attempts=${attempt + 1}",
+                )
+                return true
+            }
+
+            val incomingChanged = host.pendingIncomingVoiceBubbles().isNotEmpty() ||
+                host.currentIncomingMessageKeys(name).joinToString(",") != eventAnchor
+            if (incomingChanged || !host.isOnChat() || !stillExpected()) return false
+            if (host.hasUncertainSendAttempts(name)) {
+                RuntimeLog.record(
+                    host.context,
+                    "reply batch paused; reason=send_uncertain; contactId=${DiagnosticIdentity.contactId(host.context, name)}",
+                )
+                return false
+            }
+
+            if (attempt < MAX_BATCH_SEND_ATTEMPTS - 1) {
+                RuntimeLog.record(
+                    host.context,
+                    "reply batch retry in same chat; contactId=${DiagnosticIdentity.contactId(host.context, name)}; " +
+                        "attempt=${attempt + 2}/$MAX_BATCH_SEND_ATTEMPTS",
+                )
+                host.setNextStep("$name 正在继续发送剩余消息", BATCH_SEND_RETRY_DELAY_MS)
+                host.sleep(BATCH_SEND_RETRY_DELAY_MS)
+            }
+        }
+        return false
+    }
+
     private fun openConversationForReply(name: String, contactKey: String): Boolean {
         val contactId = DiagnosticIdentity.contactId(host.context, name)
         repeat(2) { attempt ->
@@ -130,11 +177,9 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 val currentAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
                 if (pendingBatch.eventAnchor == currentAnchor) {
                     val batchText = pendingBatch.messages.joinToString("\n")
-                    val resumed = host.send(
-                        batchText,
-                        expectedContact = name,
-                        expectedEventAnchor = pendingBatch.eventAnchor,
-                    )
+                    val resumed = sendBatchWithRetry(name, batchText, pendingBatch.eventAnchor) {
+                        host.isExpectedContact(name, contactKey)
+                    }
                     if (resumed) {
                         val latestIncoming = thread.lastOrNull { it.first == "in" }?.second.orEmpty()
                         host.recordAutomatedInteraction(name, emptyList(), pendingBatch.messages)
@@ -253,10 +298,13 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
 
                     RuntimeLog.record(
                         host.context,
-                        "contact reply dispatch; contactId=$contactId; bubbles=${messages.size}; " +
+                        "contact reply dispatch; contactId=$contactId; bubbles=${generationResult.bubbles.size}; " +
+                            "actions=${generationResult.bubbles.joinToString(",") { it.action.wireValue }}; " +
                             "codePoints=${messages.joinToString(",") { it.codePointCount(0, it.length).toString() }}",
                     )
-                    val sent = host.send(reply, expectedContact = name, expectedEventAnchor = eventAnchor)
+                    val sent = sendBatchWithRetry(name, reply, eventAnchor) {
+                        host.isExpectedContact(name, contactKey)
+                    }
                     if (sent) {
                         RuntimeLog.record(
                             host.context,
@@ -451,5 +499,10 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             return false
         }
         return false
+    }
+
+    private companion object {
+        const val MAX_BATCH_SEND_ATTEMPTS = 3
+        const val BATCH_SEND_RETRY_DELAY_MS = 1_500L
     }
 }
