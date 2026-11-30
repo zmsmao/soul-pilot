@@ -470,11 +470,9 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 return false
             }
 
-            val sent = host.send(
-                reply,
-                expectedContact = name,
-                expectedEventAnchor = eventAnchor,
-            )
+            val sent = sendBatchWithRetry(name, reply, eventAnchor) {
+                host.isExpectedConversation(name)
+            }
             if (sent) {
                 RuntimeLog.record(host.context, "conversation reply confirmed; unseenMessages=${new.size}")
                 seen.markSeenEvents(host.memoryThreadId(name), newEvents)
