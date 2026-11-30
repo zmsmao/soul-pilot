@@ -458,6 +458,21 @@ class SoulBotService : AccessibilityService() {
         expectedEventAnchor = expectedEventAnchor,
     )
 
+    /** Shared structured batch dispatch for all private-chat entrypoints. */
+    internal fun send(
+        messages: List<String>,
+        expectedContact: String? = null,
+        idempotencyKey: String? = null,
+        sceneOverride: ReplyScene? = null,
+        expectedEventAnchor: String? = null,
+    ): Boolean = messageSender.send(
+        messages = messages,
+        expectedContact = expectedContact,
+        idempotencyKey = idempotencyKey,
+        sceneOverride = sceneOverride,
+        expectedEventAnchor = expectedEventAnchor,
+    )
+
     // ===== 读聊天消息（仅聊天界面） =====
 
     internal fun messageRole(item: AccessibilityNodeInfo, avatars: List<AccessibilityNodeInfo>, readReceipts: List<AccessibilityNodeInfo>): String = messageReader.messageRole(item, avatars, readReceipts)
@@ -573,6 +588,15 @@ class SoulBotService : AccessibilityService() {
         action: String,
         context: OpeningContext,
     ): String? = replyGenerationEngine.generateValidatedOpening(action, context)
+
+    /** Keep the existing one-line opening prompt; normalize its output to the common batch type. */
+    internal fun generateValidatedOpeningMessages(
+        action: String,
+        context: OpeningContext,
+    ): List<String>? = generateValidatedOpening(action, context)
+        ?.trim()
+        ?.takeIf(String::isNotBlank)
+        ?.let(::listOf)
 
     internal fun memoryThreadId(contactName: String): String =
         conversationContextManager.memoryThreadId(contactName)

@@ -44,12 +44,77 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
         idempotencyKey: String? = null,
         sceneOverride: ReplyScene? = null,
         expectedEventAnchor: String? = null,
+    ): Boolean = sendWithOneAutomaticRetry(expectedContact, expectedEventAnchor) {
+        sendOnce(text, expectedContact, inputTimeoutMs, onInputWritten, onSendClick, idempotencyKey, sceneOverride, expectedEventAnchor)
+    }
+
+    /** Structured batch entry shared by every private-chat source. */
+    fun send(
+        messages: List<String>,
+        expectedContact: String? = null,
+        idempotencyKey: String? = null,
+        sceneOverride: ReplyScene? = null,
+        expectedEventAnchor: String? = null,
+    ): Boolean {
+        val batch = messages.map { it.trim() }.filter(String::isNotBlank)
+        if (batch.isEmpty() || batch.any { message -> message.any { it.code == 10 || it.code == 13 } }) {
+            RuntimeLog.record(host.context, "message batch rejected; reason=invalid_list_payload")
+            return false
+        }
+        val text = batch.joinToString(10.toChar().toString())
+        return sendWithOneAutomaticRetry(expectedContact, expectedEventAnchor) {
+            sendOnce(
+                text = text,
+                expectedContact = expectedContact,
+                idempotencyKey = idempotencyKey,
+                sceneOverride = sceneOverride,
+                expectedEventAnchor = expectedEventAnchor,
+                preparedPieces = batch,
+            )
+        }
+    }
+
+    /** One bounded, durable retry shared by all chat entrypoints; never waits for manual confirmation. */
+    private fun sendWithOneAutomaticRetry(
+        expectedContact: String?,
+        expectedEventAnchor: String?,
+        attempt: () -> Boolean,
+    ): Boolean {
+        if (attempt()) return true
+        if (expectedContact.isNullOrBlank() || expectedEventAnchor == null || host.memoryDatabase == null) return false
+        fun retryIsSafe(): Boolean =
+            host.isRunning && host.isOnChat() && !host.hasPendingQiyu() &&
+                host.hasConfirmedConversationName(expectedContact) &&
+                host.currentIncomingMessageKeys(expectedContact).joinToString(",") == expectedEventAnchor
+
+        if (!retryIsSafe()) return false
+        host.setNextStep("本批消息未全部确认，自动核对后补发一次", 1500)
+        host.sleep(1500)
+        if (!retryIsSafe()) {
+            RuntimeLog.record(host.context, "message batch retry cancelled; reason=context_changed")
+            return false
+        }
+        val retried = attempt()
+        RuntimeLog.record(host.context, "message batch bounded retry finished; sent=$retried; attempts=2")
+        return retried
+    }
+
+    private fun sendOnce(
+        text: String,
+        expectedContact: String? = null,
+        inputTimeoutMs: Long? = null,
+        onInputWritten: (String) -> Unit = {},
+        onSendClick: () -> Unit = {},
+        idempotencyKey: String? = null,
+        sceneOverride: ReplyScene? = null,
+        expectedEventAnchor: String? = null,
+        preparedPieces: List<String>? = null,
     ): Boolean {
         if (!host.isOnChat()) {
             RuntimeLog.record(host.context, "message send rejected; reason=not_on_chat")
             return false
         }
-        var pieces = host.splitReply(text)
+        var pieces = preparedPieces?.toList() ?: host.splitReply(text)
         if (pieces.isEmpty()) return false
         val sendScene = sceneOverride ?: when {
             host.hasPendingQiyu() -> ReplyScene.QIYU

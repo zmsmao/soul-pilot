@@ -104,6 +104,8 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     service.generateValidatedChatReply(contactName, thread, focusIncoming, scene)
                 override fun generateValidatedOpening(action: String, context: OpeningContext): String? =
                     service.generateValidatedOpening(action, context)
+                override fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>? =
+                    service.generateValidatedOpeningMessages(action, context)
                 override fun currentConversationHasChanged(name: String, thread: List<Pair<String, String>>): Boolean =
                     service.currentConversationHasChanged(name, thread)
                 override fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean =
@@ -113,8 +115,12 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                 override fun thinkDelay(): Long = service.thinkDelay()
                 override fun send(text: String, expectedContact: String?, idempotencyKey: String?, sceneOverride: ReplyScene?, expectedEventAnchor: String?): Boolean =
                     service.send(text, expectedContact = expectedContact, idempotencyKey = idempotencyKey, sceneOverride = sceneOverride, expectedEventAnchor = expectedEventAnchor)
+                override fun send(messages: List<String>, expectedContact: String?, idempotencyKey: String?, sceneOverride: ReplyScene?, expectedEventAnchor: String?): Boolean =
+                    service.send(messages, expectedContact = expectedContact, idempotencyKey = idempotencyKey, sceneOverride = sceneOverride, expectedEventAnchor = expectedEventAnchor)
                 override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, reply: String, opening: OpeningContext?, scene: ReplyScene) =
                     service.recordAutomatedInteraction(contactName, incomingMessages, reply, opening, scene)
+                override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, replies: List<String>) =
+                    service.recordAutomatedInteraction(contactName, incomingMessages, replies)
                 override fun recordHistory(contactName: String, context: String, reply: String) {
                     service.historyDb?.record(contactName, context, reply)
                 }
@@ -172,6 +178,12 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                 override fun send(text: String, expectedContact: String, expectedEventAnchor: String): Boolean =
                     service.send(
                         text,
+                        expectedContact = expectedContact,
+                        expectedEventAnchor = expectedEventAnchor,
+                    )
+                override fun send(messages: List<String>, expectedContact: String, expectedEventAnchor: String): Boolean =
+                    service.send(
+                        messages,
                         expectedContact = expectedContact,
                         expectedEventAnchor = expectedEventAnchor,
                     )
@@ -242,11 +254,22 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                         expectedContact = expectedContact,
                         expectedEventAnchor = expectedEventAnchor,
                     )
+                override fun send(messages: List<String>, expectedContact: String, expectedEventAnchor: String): Boolean =
+                    service.send(
+                        messages,
+                        expectedContact = expectedContact,
+                        expectedEventAnchor = expectedEventAnchor,
+                    )
                 override fun recordAutomatedInteraction(
                     contactName: String,
                     incomingMessages: List<String>,
                     reply: String,
                 ) = service.recordAutomatedInteraction(contactName, incomingMessages, reply)
+                override fun recordAutomatedInteraction(
+                    contactName: String,
+                    incomingMessages: List<String>,
+                    replies: List<String>,
+                ) = service.recordAutomatedInteraction(contactName, incomingMessages, replies)
                 override fun recordHistory(contactName: String, context: String, reply: String) {
                     service.historyDb?.record(contactName, context, reply)
                 }
@@ -297,12 +320,16 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                 override fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo> = service.pendingIncomingVoiceBubbles()
                 override fun generateValidatedOpening(action: String, context: OpeningContext): String? =
                     service.generateValidatedOpening(action, context)
+                override fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>? =
+                    service.generateValidatedOpeningMessages(action, context)
                 override fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean =
                     service.replyToCurrentConversation(name, seen)
                 override fun returnToList(): Boolean = service.returnToList()
                 override fun memoryThreadId(name: String): String = service.memoryThreadId(name)
                 override fun send(text: String, expectedContact: String?, idempotencyKey: String?, sceneOverride: ReplyScene?, expectedEventAnchor: String?): Boolean =
                     service.send(text, expectedContact = expectedContact, idempotencyKey = idempotencyKey, sceneOverride = sceneOverride, expectedEventAnchor = expectedEventAnchor)
+                override fun send(messages: List<String>, expectedContact: String?, idempotencyKey: String?, sceneOverride: ReplyScene?, expectedEventAnchor: String?): Boolean =
+                    service.send(messages, expectedContact = expectedContact, idempotencyKey = idempotencyKey, sceneOverride = sceneOverride, expectedEventAnchor = expectedEventAnchor)
                 override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, reply: String, opening: OpeningContext?, scene: ReplyScene) =
                     service.recordAutomatedInteraction(contactName, incomingMessages, reply, opening, scene)
                 override fun recordHistory(contactName: String, context: String, reply: String) {

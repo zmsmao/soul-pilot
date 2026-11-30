@@ -42,11 +42,19 @@ internal interface SoulSquareHost : SoulWorkflowHost {
     fun currentIncomingMessageKeys(name: String): List<String>
     fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo>
     fun generateValidatedOpening(action: String, context: OpeningContext): String?
+    fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>?
     fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean
     fun returnToList(): Boolean
     fun memoryThreadId(name: String): String
     fun send(
         text: String,
+        expectedContact: String? = null,
+        idempotencyKey: String? = null,
+        sceneOverride: ReplyScene? = null,
+        expectedEventAnchor: String? = null,
+    ): Boolean
+    fun send(
+        messages: List<String>,
         expectedContact: String? = null,
         idempotencyKey: String? = null,
         sceneOverride: ReplyScene? = null,

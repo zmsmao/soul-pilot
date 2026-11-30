@@ -65,60 +65,16 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
         if (activeReplyName == name) activeReplyName = null
     }
 
-    /**
-     * Retry the same persisted batch in the current chat at most once per bubble.
-     * Uncertain clicks are reconciled against persisted per-body baselines; the one-time
-     * retry token prevents a third click, including after process restart. Confirmed bubbles
-     * are skipped, and the exhausted terminal state releases the contact task as a failure.
-     */
+    /** The shared sender owns durable confirmation and its one permitted retry. */
     private fun sendBatchWithRetry(
         name: String,
-        text: String,
+        messages: List<String>,
         eventAnchor: String,
         stillExpected: () -> Boolean,
     ): Boolean {
-        repeat(ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS) { attempt ->
-            if (!host.isRunning || !host.isOnChat() || !stillExpected()) return false
-            if (host.currentIncomingMessageKeys(name).joinToString(",") != eventAnchor) return false
-
-            if (host.send(text, expectedContact = name, expectedEventAnchor = eventAnchor)) {
-                RuntimeLog.record(
-                    host.context,
-                    "reply batch fully confirmed; contactId=${DiagnosticIdentity.contactId(host.context, name)}; " +
-                        "attempts=${attempt + 1}",
-                )
-                return true
-            }
-
-            val incomingUnchanged = host.pendingIncomingVoiceBubbles().isEmpty() &&
-                host.currentIncomingMessageKeys(name).joinToString(",") == eventAnchor
-            val sendUncertain = host.hasUncertainSendAttempts(name)
-            val canRetry = ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
-                chatOpen = host.isRunning && host.isOnChat(),
-                contactStillExpected = stillExpected(),
-                incomingAnchorUnchanged = incomingUnchanged,
-                completedAttempts = attempt + 1,
-            )
-            if (!canRetry) {
-                RuntimeLog.record(
-                    host.context,
-                    "reply batch stopped; contactId=${DiagnosticIdentity.contactId(host.context, name)}; " +
-                        "uncertain=$sendUncertain; attempts=${attempt + 1}",
-                )
-                return false
-            }
-
-            if (attempt < ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS - 1) {
-                RuntimeLog.record(
-                    host.context,
-                    "reply batch retry in same chat; contactId=${DiagnosticIdentity.contactId(host.context, name)}; " +
-                        "attempt=${attempt + 2}/${ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS}",
-                )
-                host.setNextStep("$name 正在继续发送剩余消息", BATCH_SEND_RETRY_DELAY_MS)
-                host.sleep(BATCH_SEND_RETRY_DELAY_MS)
-            }
-        }
-        return false
+        if (!host.isRunning || !host.isOnChat() || !stillExpected()) return false
+        if (host.currentIncomingMessageKeys(name).joinToString(",") != eventAnchor) return false
+        return host.send(messages, expectedContact = name, expectedEventAnchor = eventAnchor)
     }
 
     private fun openConversationForReply(name: String, contactKey: String): Boolean {
@@ -159,7 +115,12 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             return PrivateChatTaskResult.RETRY
         }
         host.markPrivateContactOpened(contactKey, name)
-        replyCycle@ while (host.isRunning && host.isOnChat()) {
+        var processingCycles = 0
+        replyCycle@ while (
+            host.isRunning && host.isOnChat() &&
+                processingCycles < ReplyPipelinePolicy.MAX_CONVERSATION_PROCESSING_CYCLES
+        ) {
+            processingCycles++
             val thread = host.waitForStableThread(name)
             if (!host.isRunning || !host.isOnChat() || !host.isExpectedContact(name, contactKey)) {
                 host.gotoChatList()
@@ -178,8 +139,9 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             if (pendingBatch != null) {
                 val currentAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
                 if (pendingBatch.eventAnchor == currentAnchor) {
-                    val batchText = pendingBatch.messages.joinToString("\n")
-                    val resumed = sendBatchWithRetry(name, batchText, pendingBatch.eventAnchor) {
+                    val batchMessages = pendingBatch.messages.toList()
+                    val batchText = batchMessages.joinToString("\n")
+                    val resumed = sendBatchWithRetry(name, batchMessages, pendingBatch.eventAnchor) {
                         host.isExpectedContact(name, contactKey)
                     }
                     if (resumed) {
@@ -303,7 +265,7 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                             "actions=${generationResult.bubbles.joinToString(",") { it.action.wireValue }}; " +
                             "codePoints=${messages.joinToString(",") { it.codePointCount(0, it.length).toString() }}",
                     )
-                    val sent = sendBatchWithRetry(name, reply, eventAnchor) {
+                    val sent = sendBatchWithRetry(name, messages, eventAnchor) {
                         host.isExpectedContact(name, contactKey)
                     }
                     if (sent) {
@@ -343,7 +305,12 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
     /** Continue in place: messages received in an open chat may no longer have a list badge. */
     fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean {
         if (!host.isRunning || !host.isOnChat() || !host.isExpectedConversation(name)) return false
-        replyCycle@ while (host.isRunning && host.isOnChat()) {
+        var processingCycles = 0
+        replyCycle@ while (
+            host.isRunning && host.isOnChat() &&
+                processingCycles < ReplyPipelinePolicy.MAX_CONVERSATION_PROCESSING_CYCLES
+        ) {
+            processingCycles++
             // 等对方连续一段时间不再发新消息，并先完成所有可见语音的转写。
             val thread = host.waitForStableThread(name)
             if (!host.isRunning || !host.isOnChat() || !host.isExpectedConversation(name)) return false
@@ -463,7 +430,7 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 return false
             }
 
-            val sent = sendBatchWithRetry(name, reply, eventAnchor) {
+            val sent = sendBatchWithRetry(name, generatedMessages.orEmpty(), eventAnchor) {
                 host.isExpectedConversation(name)
             }
             if (sent) {

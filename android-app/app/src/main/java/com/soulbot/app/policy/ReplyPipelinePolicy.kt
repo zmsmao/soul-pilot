@@ -81,6 +81,11 @@ object ReplyPipelinePolicy {
     }
 
     const val MAX_IN_PLACE_BATCH_SEND_ATTEMPTS = 2
+    const val MAX_NEW_MESSAGE_REPROCESSES = 1
+    const val MAX_CONVERSATION_PROCESSING_CYCLES = MAX_NEW_MESSAGE_REPROCESSES + 1
+
+    fun mayReprocessAfterIncomingChange(completedReprocesses: Int): Boolean =
+        completedReprocesses in 0 until MAX_NEW_MESSAGE_REPROCESSES
 
     fun requiresSemanticReview(depth: ReplyGenerationDepth, bubbleCount: Int): Boolean =
         depth != ReplyGenerationDepth.SINGLE || bubbleCount > 1

@@ -146,10 +146,10 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             return false
         }
 
-        val finalReply = if (replyingToMessage) {
+        val finalMessages = if (replyingToMessage) {
             when (val result = host.generateValidatedChatReply(contactName, thread, newIncoming, ReplyScene.SOUL_MATCH)) {
                 null -> null
-                is ChatReplyGenerationResult.ReadyToSend -> result.text
+                is ChatReplyGenerationResult.ReadyToSend -> result.messages
                 is ChatReplyGenerationResult.NoReplyRequired -> {
                     if (host.pendingIncomingVoiceBubbles().isNotEmpty() ||
                         host.currentIncomingMessageKeys(contactName).joinToString(",") != eventAnchor
@@ -175,11 +175,12 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
                 }
             }
         } else {
-            host.generateValidatedOpening(
+            host.generateValidatedOpeningMessages(
                 "根据 $contactName 的匹配资料生成开场白",
                 openingContext,
             )
         }
+        val finalReply = finalMessages?.takeIf { it.isNotEmpty() }?.joinToString("\n")
         if (finalReply == null) {
             if (host.currentConversationHasChanged(contactName, thread) ||
                 host.currentIncomingMessageKeys(contactName).joinToString(",") != eventAnchor
@@ -224,7 +225,7 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             )
         }
         val sent = host.send(
-            finalReply,
+            finalMessages.orEmpty(),
             expectedContact = contactName,
             idempotencyKey = matchOpeningKey,
             sceneOverride = ReplyScene.SOUL_MATCH,
@@ -240,7 +241,14 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             } else {
                 "灵魂匹配资料：$openingBasis"
             }
-            host.recordAutomatedInteraction(contactName, contextMessages, finalReply, openingContext.takeUnless { replyingToMessage }, scene = ReplyScene.SOUL_MATCH)
+            if (replyingToMessage) {
+                host.recordAutomatedInteraction(contactName, contextMessages, finalMessages.orEmpty())
+            } else {
+                host.recordAutomatedInteraction(
+                    contactName, contextMessages, finalReply,
+                    openingContext, scene = ReplyScene.SOUL_MATCH,
+                )
+            }
             host.recordHistory(contactName, historyContext, finalReply)
             host.setNextStep("灵魂匹配开场白已发送，返回星球页", 1200)
             host.sleep(1200)

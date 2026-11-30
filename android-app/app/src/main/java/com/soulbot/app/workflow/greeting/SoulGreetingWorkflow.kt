@@ -121,6 +121,8 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
         }
         val greetingEventKey = host.currentIncomingMessageKeys(name).joinToString(",")
         val generationResult = host.generateValidatedChatReply(name, thread, new)
+        val generatedMessages = (generationResult as? ChatReplyGenerationResult.ReadyToSend)
+            ?.messages.orEmpty()
         val reply = when (generationResult) {
             is ChatReplyGenerationResult.ReadyToSend -> generationResult.text
             is ChatReplyGenerationResult.NoReplyRequired -> {
@@ -168,14 +170,14 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
             return false
         }
         val sent = host.send(
-            reply,
+            generatedMessages,
             expectedContact = name,
             expectedEventAnchor = greetingEventKey,
         )
         if (sent) {
             seen.markSeenEvents(host.memoryThreadId(name), newEvents)
             greetDb.recordGreet(systemGreetingName, replyContext)
-            host.recordAutomatedInteraction(name, new, reply)
+            host.recordAutomatedInteraction(name, new, generatedMessages)
             host.recordHistory(name, replyContext, reply)
             host.setNextStep("已确认给 $name 发出消息，返回招呼列表", 800)
         } else if (host.isOnChat() && host.isExpectedConversation(name) &&

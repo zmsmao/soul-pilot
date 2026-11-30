@@ -329,10 +329,11 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                     val openingContext = OpeningContext(ReplyScene.SQUARE, name, text)
                     val initialIncoming = incomingSignature(host.readThread())
                     val initialEventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
-                    val reply = host.generateValidatedOpening(
+                    val replyMessages = host.generateValidatedOpeningMessages(
                         "生成给 $name 的广场开场白",
                         openingContext,
                     )
+                    val reply = replyMessages?.joinToString("\n")
                     val canSend = host.isRunning && host.isOnChat() && host.isExpectedConversation(name) &&
                         host.pendingIncomingVoiceBubbles().isEmpty() &&
                         incomingSignature(host.readThread()) == initialIncoming &&
@@ -366,8 +367,8 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                             it,
                         )
                     }
-                    val sent = reply != null && canSend && host.send(
-                        reply,
+                    val sent = !replyMessages.isNullOrEmpty() && canSend && host.send(
+                        replyMessages.orEmpty(),
                         expectedContact = name,
                         idempotencyKey = squareSendKey,
                         sceneOverride = ReplyScene.SQUARE,

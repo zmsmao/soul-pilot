@@ -51,6 +51,15 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun changedIncomingContextMayBeReprocessedOnlyOnce() {
+        assertEquals(1, ReplyPipelinePolicy.MAX_NEW_MESSAGE_REPROCESSES)
+        assertEquals(2, ReplyPipelinePolicy.MAX_CONVERSATION_PROCESSING_CYCLES)
+        assertTrue(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(0))
+        assertFalse(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(1))
+        assertFalse(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(2))
+    }
+
+    @Test
     fun incompleteBatchAllowsExactlyOneRetryOnlyInTheSameChat() {
         assertEquals(2, ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS)
         assertTrue(

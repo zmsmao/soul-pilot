@@ -36,6 +36,8 @@ internal interface SoulGreetingHost : SoulWorkflowHost {
     ): ChatReplyGenerationResult?
     fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean
     fun send(text: String, expectedContact: String, expectedEventAnchor: String): Boolean
+    fun send(messages: List<String>, expectedContact: String, expectedEventAnchor: String): Boolean
     fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, reply: String)
+    fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, replies: List<String>)
     fun recordHistory(contactName: String, context: String, reply: String)
 }
