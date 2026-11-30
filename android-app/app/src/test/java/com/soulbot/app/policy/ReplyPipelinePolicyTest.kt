@@ -57,6 +57,15 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun firstContactLimitDependsOnConversationHistory() {
+        assertEquals(1, ReplyPipelinePolicy.maxMessagesForContact(hasConversationHistory = false))
+        assertEquals(
+            ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+            ReplyPipelinePolicy.maxMessagesForContact(hasConversationHistory = true),
+        )
+    }
+
+    @Test
     fun simpleDirectQuestionUsesOneGenerationCall() {
         assertEquals(
             ReplyGenerationDepth.SINGLE,
