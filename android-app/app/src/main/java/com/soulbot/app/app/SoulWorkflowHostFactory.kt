@@ -158,6 +158,8 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                 override fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo> =
                     service.pendingIncomingVoiceBubbles()
                 override fun markPrivateContactOpened(contactKey: String, name: String) = service.markPrivateContactOpened(contactKey, name)
+                override fun hasConversationHistory(name: String): Boolean =
+                    service.hasConversationHistory(name, ReplyScene.CHAT)
                 override fun hasUncertainSendAttempts(name: String): Boolean = service.hasUncertainSendAttempts(name)
                 override fun pendingReplyBatch(name: String): PendingReplyBatch? = service.pendingReplyBatch(name)
                 override fun cancelPendingReplyBatch(name: String, eventAnchor: String) =
