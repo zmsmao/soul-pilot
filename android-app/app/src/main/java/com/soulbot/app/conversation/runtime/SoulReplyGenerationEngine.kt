@@ -584,8 +584,11 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                     } else {
                         RuntimeLog.record(
                             host.context,
-                            "reply review rewrite rejected locally; reason=${revisedIssue ?: "empty"}; useWriterCandidate=true",
+                            "reply review rewrite rejected locally; reason=${revisedIssue ?: "empty"}; bubbles=${finalCandidate.size}",
                         )
+                        if (finalCandidate.size > 1) {
+                            return null
+                        }
                     }
                 }
                 ReplyReviewDecision.PASS, null -> Unit
