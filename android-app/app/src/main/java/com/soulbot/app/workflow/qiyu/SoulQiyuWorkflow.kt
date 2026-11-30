@@ -170,11 +170,7 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
             return deferQiyu(session, "stored_history_not_visible", "奇遇铃已有本地记录，但页面内容尚未读到")
         }
         val hasConversationHistory = host.hasConversationHistory(contactName, ReplyScene.QIYU)
-        val firstContactMessageLimit = if (hasConversationHistory) {
-            ReplyPipelinePolicy.MAX_REPLY_MESSAGES
-        } else {
-            1
-        }
+        val firstContactMessageLimit = ReplyPipelinePolicy.maxMessagesForContact(hasConversationHistory)
         val route = OpeningConversationRoute.action(thread, hasConversationHistory)
         host.learnFromManualReplies(contactName, thread, ReplyScene.QIYU)
         val pendingCount = OpeningConversationRoute.pendingIncoming(thread).size
