@@ -145,7 +145,7 @@ class SendAttemptPolicyTest {
         )
         assertEquals("RETRY_CLICKED", SendAttemptPolicy.stateAfterClick("RETRY_PREPARED"))
         assertEquals("EXHAUSTED", SendAttemptPolicy.stateAfterUnconfirmed("RETRY_CLICKED"))
-        assertEquals("UNCERTAIN", SendAttemptPolicy.stateAfterNoClick("CLICKED"))
+        assertEquals("CLICK_REJECTED", SendAttemptPolicy.stateAfterNoClick("CLICKED"))
         assertEquals("EXHAUSTED", SendAttemptPolicy.stateAfterNoClick("RETRY_CLICKED"))
         assertEquals("UNCERTAIN", SendAttemptPolicy.stateAfterUnconfirmed("CLICKED"))
     }
