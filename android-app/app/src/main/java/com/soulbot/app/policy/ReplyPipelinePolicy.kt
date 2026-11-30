@@ -158,7 +158,7 @@ object ReplyPipelinePolicy {
             )
             .replace(
                 "messages 必须有 1 到 $MAX_REPLY_MESSAGES 条。",
-                "messages 必须恰好有 1 条。",
+                "messages 必须恰好 1 条。",
             )
             .replace(
                 "一个简单反应、直接答案或收尾通常只发 1 条。若确实有两个独立表达动作，例如先反应再回答、先回应再补充，通常发 2 到 3 条，按真人打字的顺序排列；4 到 5 条很少使用。不能把同一意思换词重复发两次，也不能为了凑数量增加无意义内容。",
@@ -199,7 +199,7 @@ object ReplyPipelinePolicy {
         """.trimIndent()
         if (maxMessages == 1) return instructions.replace(
             "final_bubbles 必须为 1 到 $MAX_REPLY_MESSAGES 条",
-            "本次初次打招呼只允许一个表达动作，final_bubbles 必须恰好为 1 条",
+            "本次初次打招呼只允许一个表达动作，final_bubbles 必须恰好 1 条",
         )
         return instructions
     }
