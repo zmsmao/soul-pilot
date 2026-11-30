@@ -43,6 +43,7 @@ internal interface SoulMatchHost : SoulWorkflowHost {
     fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>?
     fun currentConversationHasChanged(name: String, thread: List<Pair<String, String>>): Boolean
     fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean
+    fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker, maxMessages: Int): Boolean
     fun isOnChat(): Boolean
     fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo>
     fun thinkDelay(): Long
