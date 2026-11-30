@@ -38,6 +38,7 @@ internal interface SoulMatchHost : SoulWorkflowHost {
         thread: List<Pair<String, String>>,
         focusIncoming: List<String>,
         scene: ReplyScene,
+        maxMessages: Int,
     ): ChatReplyGenerationResult?
     fun generateValidatedOpening(action: String, context: OpeningContext): String?
     fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>?
