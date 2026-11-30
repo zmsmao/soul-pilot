@@ -90,6 +90,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         deadlineElapsedMs: Long,
         scene: ReplyScene,
         cancellation: ModelCallCancellation?,
+        maxMessages: Int,
     ): ModelRouteOutcome {
         val recent = HistoryContextProvider.recent(thread)
         val contextAnalysis = ConversationReplyContext.analyze(recent, focusIncoming)
@@ -188,7 +189,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         )
         fragments += ContextFragment(
             id = "reply-output-contract",
-            content = "\n" + ReplyPipelinePolicy.replyOutputInstructions(),
+            content = "\n" + ReplyPipelinePolicy.replyOutputInstructions(maxMessages),
             priority = 100,
             order = 900,
             required = true,
@@ -293,7 +294,9 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         thread: List<Pair<String, String>>,
         focusIncoming: List<String>,
         scene: ReplyScene = ReplyScene.CHAT,
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
     ): ChatReplyGenerationResult? {
+        if (ReplyPipelinePolicy.messageCountValidationError(1, maxMessages) != null) return null
         host.activeGenerationCancellation?.cancel()
         val cancellation = ModelCallCancellation()
         host.activeGenerationCancellation = cancellation
@@ -324,7 +327,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             start()
         }
         return try {
-            generateValidatedChatReplyInternal(contactName, thread, focusIncoming, scene, cancellation)
+            generateValidatedChatReplyInternal(contactName, thread, focusIncoming, scene, cancellation, maxMessages)
         } catch (cancelled: java.util.concurrent.CancellationException) {
             if (!cancellation.isCancelled()) throw cancelled
             null
@@ -341,6 +344,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         focusIncoming: List<String>,
         scene: ReplyScene,
         cancellation: ModelCallCancellation,
+        maxMessages: Int,
     ): ChatReplyGenerationResult? {
         cancellation.throwIfCancelled()
         val startedAt = SystemClock.elapsedRealtime()
@@ -417,6 +421,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 ),
                 scene = scene,
                 cancellation = cancellation,
+                maxMessages = maxMessages,
             )
             if (!host.isRunning) throw StoppedException()
             val current = ReplyPipelinePolicy.parseReplyBubbles(writerOutcome.content)
@@ -424,7 +429,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 val issue = if (writerOutcome.content.isNullOrBlank()) {
                     "模型未返回可用内容"
                 } else {
-                    ReplyPipelinePolicy.replyOutputCorrection()
+                    ReplyPipelinePolicy.replyOutputCorrection(maxMessages)
                 }
                 RuntimeLog.record(
                     host.context,
@@ -437,13 +442,14 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 break
             }
 
-            val issue = current.firstNotNullOfOrNull { bubble ->
-                ReplyNaturalness.rejectionReason(
-                    bubble.text,
-                    profile = profile,
-                    recentReplies = recentReplies + rejected,
-                )
-            }
+            val issue = ReplyPipelinePolicy.messageCountValidationError(current.size, maxMessages)
+                ?: current.firstNotNullOfOrNull { bubble ->
+                    ReplyNaturalness.rejectionReason(
+                        bubble.text,
+                        profile = profile,
+                        recentReplies = recentReplies + rejected,
+                    )
+                }
             if (issue == null) {
                 candidate = current
                 break
@@ -523,7 +529,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             )
             reviewFragments += ContextFragment(
                 id = "review-instructions",
-                content = "\n" + ReplyPipelinePolicy.reviewInstructions(),
+                content = "\n" + ReplyPipelinePolicy.reviewInstructions(maxMessages),
                 priority = 100,
                 order = 800,
                 required = true,
@@ -572,13 +578,14 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 }
                 ReplyReviewDecision.REWRITE -> {
                     val revised = review.finalBubbles
-                    val revisedIssue = revised.firstNotNullOfOrNull { bubble ->
-                        ReplyNaturalness.rejectionReason(
-                            bubble.text,
-                            profile = profile,
-                            recentReplies = recentReplies + rejected + finalCandidate.map(ReplyBubble::text),
-                        )
-                    }
+                    val revisedIssue = ReplyPipelinePolicy.messageCountValidationError(revised.size, maxMessages)
+                        ?: revised.firstNotNullOfOrNull { bubble ->
+                            ReplyNaturalness.rejectionReason(
+                                bubble.text,
+                                profile = profile,
+                                recentReplies = recentReplies + rejected + finalCandidate.map(ReplyBubble::text),
+                            )
+                        }
                     if (revised.isNotEmpty() && revisedIssue == null) {
                         finalCandidate = revised
                     } else {
@@ -586,7 +593,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                             host.context,
                             "reply review rewrite rejected locally; reason=${revisedIssue ?: "empty"}; bubbles=${finalCandidate.size}",
                         )
-                        if (finalCandidate.size > 1) {
+                        if (maxMessages == 1 || finalCandidate.size > 1) {
                             return null
                         }
                     }
@@ -600,6 +607,11 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 host.context,
                 "reply batch rejected; reason=semantic_review_unavailable; bubbles=${finalCandidate.size}",
             )
+            return null
+        }
+
+        if (ReplyPipelinePolicy.messageCountValidationError(finalCandidate.size, maxMessages) != null) {
+            RuntimeLog.record(host.context, "reply batch rejected; reason=message_count_limit; bubbles=${finalCandidate.size}; max=$maxMessages")
             return null
         }
 
