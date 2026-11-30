@@ -261,7 +261,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                 if (durablePartKey != null) host.memoryDatabase?.markSendAttemptClicked(durablePartKey)
                 val clickAccepted = host.tapNode(if (sendAttempt == 0) sendButton else currentButton)
                 if (!clickAccepted) {
-                    if (durablePartKey != null) host.memoryDatabase?.markSendAttemptPrepared(durablePartKey)
+                    if (durablePartKey != null) host.memoryDatabase?.markSendAttemptClickRejected(durablePartKey)
                     break
                 }
                 onSendClick()
