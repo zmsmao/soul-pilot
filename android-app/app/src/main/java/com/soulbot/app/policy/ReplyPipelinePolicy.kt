@@ -80,8 +80,20 @@ object ReplyPipelinePolicy {
         return ReplyGenerationDepth.SINGLE
     }
 
+    const val MAX_IN_PLACE_BATCH_SEND_ATTEMPTS = 3
+
     fun requiresSemanticReview(depth: ReplyGenerationDepth, bubbleCount: Int): Boolean =
         depth != ReplyGenerationDepth.SINGLE || bubbleCount > 1
+
+    fun shouldRetryIncompleteBatchInPlace(
+        chatOpen: Boolean,
+        contactStillExpected: Boolean,
+        incomingAnchorUnchanged: Boolean,
+        sendUncertain: Boolean,
+        completedAttempts: Int,
+    ): Boolean =
+        chatOpen && contactStillExpected && incomingAnchorUnchanged && !sendUncertain &&
+            completedAttempts in 1 until MAX_IN_PLACE_BATCH_SEND_ATTEMPTS
 
     fun transcript(thread: List<Pair<String, String>>): String = thread
         .takeLast(20)
