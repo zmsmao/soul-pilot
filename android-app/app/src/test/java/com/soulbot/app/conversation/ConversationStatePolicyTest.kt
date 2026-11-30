@@ -15,6 +15,7 @@ import com.soulbot.app.workflow.qiyu.*
 import com.soulbot.app.workflow.square.*
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -123,7 +124,26 @@ class SendAttemptPolicyTest {
         assertEquals(SendAttemptDisposition.ALREADY_CONFIRMED, SendAttemptPolicy.disposition("CLICKED", 1, 0))
     }
 
-    @Test fun legacyAttemptWithoutBodyBaselineRequiresManualConfirmation() {
+    @Test fun legacyAttemptWithoutBodyBaselineCannotBeAutomaticallyRetried() {
         assertEquals(SendAttemptDisposition.UNCERTAIN, SendAttemptPolicy.disposition("CLICKED", 1, -1))
+        assertFalse(SendAttemptPolicy.canPrepareRetry("CLICKED", -1))
+    }
+
+    @Test fun oneRetryTokenSurvivesRestartButCannotBeConsumedTwice() {
+        assertTrue(SendAttemptPolicy.canPrepareRetry("CLICKED", 0))
+        assertTrue(SendAttemptPolicy.canPrepareRetry("UNCERTAIN", 2))
+        assertFalse(SendAttemptPolicy.canPrepareRetry("RETRY_CLICKED", 0))
+        assertFalse(SendAttemptPolicy.canPrepareRetry("EXHAUSTED", 0))
+        assertEquals(
+            SendAttemptDisposition.RETRY_READY,
+            SendAttemptPolicy.disposition("RETRY_PREPARED", 0, 0),
+        )
+        assertEquals(
+            SendAttemptDisposition.UNCERTAIN,
+            SendAttemptPolicy.disposition("RETRY_CLICKED", 0, 0),
+        )
+        assertEquals("RETRY_CLICKED", SendAttemptPolicy.stateAfterClick("RETRY_PREPARED"))
+        assertEquals("EXHAUSTED", SendAttemptPolicy.stateAfterUnconfirmed("RETRY_CLICKED"))
+        assertEquals("UNCERTAIN", SendAttemptPolicy.stateAfterUnconfirmed("CLICKED"))
     }
 }
