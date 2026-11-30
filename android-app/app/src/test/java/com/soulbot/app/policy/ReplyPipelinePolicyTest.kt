@@ -171,6 +171,20 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun chatBubbleInstructionsFavorNaturalConversationBeatsOverCompressedProse() {
+        val writer = ReplyPipelinePolicy.replyOutputInstructions()
+        val reviewer = ReplyPipelinePolicy.reviewInstructions()
+
+        assertTrue(writer.contains("不是在写作文"))
+        assertTrue(writer.contains("即时反应"))
+        assertTrue(writer.contains("通常拆成 2 到 3 个气泡"))
+        assertTrue(writer.contains("简单反应、直接答案或收尾时"))
+        assertTrue(writer.contains("不要每轮都追加问题"))
+        assertTrue(reviewer.contains("不要把随口说的话润色成语法完整的书面句"))
+        assertTrue(reviewer.contains("不为数量补话"))
+    }
+
+    @Test
     fun writerReviewerAndRepairHintShareTheSameHardCharacterLimit() {
         val expected = "每条最多 " + ReplyPipelinePolicy.MAX_MESSAGE_CODE_POINTS + " 个 Unicode 字符"
         assertTrue(ReplyPipelinePolicy.replyOutputInstructions().contains(expected))
