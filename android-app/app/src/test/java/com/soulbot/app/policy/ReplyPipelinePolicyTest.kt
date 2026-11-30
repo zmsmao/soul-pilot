@@ -30,6 +30,14 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun everyMultiBubbleReplyRequiresSemanticReviewEvenForSimpleTurns() {
+        assertEquals(false, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.SINGLE, 1))
+        assertEquals(true, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.SINGLE, 2))
+        assertEquals(true, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.REVIEW, 1))
+        assertEquals(true, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.ANALYZE_AND_REVIEW, 1))
+    }
+
+    @Test
     fun simpleDirectQuestionUsesOneGenerationCall() {
         assertEquals(
             ReplyGenerationDepth.SINGLE,
