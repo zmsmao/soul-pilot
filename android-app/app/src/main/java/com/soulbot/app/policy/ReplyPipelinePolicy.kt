@@ -80,6 +80,9 @@ object ReplyPipelinePolicy {
         return ReplyGenerationDepth.SINGLE
     }
 
+    fun requiresSemanticReview(depth: ReplyGenerationDepth, bubbleCount: Int): Boolean =
+        depth != ReplyGenerationDepth.SINGLE || bubbleCount > 1
+
     fun transcript(thread: List<Pair<String, String>>): String = thread
         .takeLast(20)
         .joinToString("\n") { (role, text) ->
