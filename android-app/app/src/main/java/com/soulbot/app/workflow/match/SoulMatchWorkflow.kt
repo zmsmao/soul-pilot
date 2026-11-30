@@ -245,8 +245,8 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
                 host.recordAutomatedInteraction(contactName, contextMessages, finalMessages.orEmpty())
             } else {
                 host.recordAutomatedInteraction(
-                    contactName, contextMessages, finalReply,
-                    openingContext, scene = ReplyScene.SOUL_MATCH,
+                    contactName, contextMessages, finalMessages.orEmpty(),
+                    openingContext, ReplyScene.SOUL_MATCH,
                 )
             }
             host.recordHistory(contactName, historyContext, finalReply)

@@ -67,6 +67,13 @@ internal interface SoulMatchHost : SoulWorkflowHost {
         opening: OpeningContext? = null,
         scene: ReplyScene = opening?.scene ?: ReplyScene.CHAT,
     )
+    fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        opening: OpeningContext,
+        scene: ReplyScene,
+    )
     fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, replies: List<String>)
     fun recordHistory(contactName: String, context: String, reply: String)
     fun isSoulPlanetSurface(): Boolean

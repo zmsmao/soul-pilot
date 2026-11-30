@@ -119,6 +119,8 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     service.send(messages, expectedContact = expectedContact, idempotencyKey = idempotencyKey, sceneOverride = sceneOverride, expectedEventAnchor = expectedEventAnchor)
                 override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, reply: String, opening: OpeningContext?, scene: ReplyScene) =
                     service.recordAutomatedInteraction(contactName, incomingMessages, reply, opening, scene)
+                override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, replies: List<String>, opening: OpeningContext, scene: ReplyScene) =
+                    service.recordAutomatedInteraction(contactName, incomingMessages, replies, opening, scene)
                 override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, replies: List<String>) =
                     service.recordAutomatedInteraction(contactName, incomingMessages, replies)
                 override fun recordHistory(contactName: String, context: String, reply: String) {
@@ -332,6 +334,8 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     service.send(messages, expectedContact = expectedContact, idempotencyKey = idempotencyKey, sceneOverride = sceneOverride, expectedEventAnchor = expectedEventAnchor)
                 override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, reply: String, opening: OpeningContext?, scene: ReplyScene) =
                     service.recordAutomatedInteraction(contactName, incomingMessages, reply, opening, scene)
+                override fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, replies: List<String>, opening: OpeningContext, scene: ReplyScene) =
+                    service.recordAutomatedInteraction(contactName, incomingMessages, replies, opening, scene)
                 override fun recordHistory(contactName: String, context: String, reply: String) {
                     service.historyDb?.record(contactName, context, reply)
                 }
