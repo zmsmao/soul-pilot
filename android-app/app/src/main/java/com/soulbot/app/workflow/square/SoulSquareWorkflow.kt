@@ -344,7 +344,7 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                             host.currentIncomingMessageKeys(name).joinToString(",") != initialEventAnchor
                         if (currentThreadChanged) {
                             host.setNextStep("对方已发来新消息，取消广场开场并直接回复")
-                            val replied = host.replyToCurrentConversation(name, ConversationSeenTracker())
+                            val replied = host.replyToCurrentConversation(name, ConversationSeenTracker(), maxMessages = 1)
                             if (replied) {
                                 seenDm += postKey
                                 greetDb.recordGreet(name, text)
@@ -378,7 +378,7 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                         host.currentIncomingMessageKeys(name).joinToString(",") != initialEventAnchor
                     ) {
                         host.setNextStep("广场开场发送前收到新消息，改为回复最新内容")
-                        val replied = host.replyToCurrentConversation(name, ConversationSeenTracker())
+                        val replied = host.replyToCurrentConversation(name, ConversationSeenTracker(), maxMessages = 1)
                         if (replied) {
                             seenDm += postKey
                             greetDb.recordGreet(name, text)
