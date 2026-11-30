@@ -458,7 +458,8 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 }
                 seen.retryEvents(host.memoryThreadId(name), newEvents, "send_not_confirmed_after_one_retry")
                 RuntimeLog.record(host.context, "conversation reply send failed after one retry; chatStillVisible=true")
-                host.setNextStep("回复发送失败，已结束本轮自动重试")
+                host.setNextStep("回复发送失败，返回列表交由联系人队列处理")
+                host.gotoChatList()
             } else if (!host.isRunning || !host.isOnChat()) {
                 seen.retryEvents(host.memoryThreadId(name), newEvents, "chat_closed_before_send")
             }

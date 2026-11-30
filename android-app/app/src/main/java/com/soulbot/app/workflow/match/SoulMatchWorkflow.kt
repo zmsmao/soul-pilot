@@ -255,11 +255,16 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             host.gotoSoulPlanet()
         } else if (replyingToMessage) {
             seen.markUncertainEvents(host.memoryThreadId(contactName), newIncomingEvents, "send_not_confirmed")
+            host.setNextStep("匹配聊天回复发送失败，结束本次匹配会话", 1200)
+            host.gotoSoulPlanet()
         } else if (host.isOnChat() && host.isExpectedConversation(contactName) &&
             host.currentIncomingMessageKeys(contactName).joinToString(",") != eventAnchor
         ) {
             RuntimeLog.record(host.context, "soul match reply regenerated; reason=incoming_changed_before_send")
             return host.replyToCurrentConversation(contactName, seen)
+        } else {
+            host.setNextStep("匹配开场发送失败，返回星球页避免重复处理", 1200)
+            host.gotoSoulPlanet()
         }
         return sent
     }
