@@ -39,6 +39,24 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun firstGreetingReplyIsSingleMessageWithoutChangingNormalChatLimit() {
+        assertNull(ReplyPipelinePolicy.messageCountValidationError(1, 1))
+        assertNotNull(ReplyPipelinePolicy.messageCountValidationError(2, 1))
+        assertNull(ReplyPipelinePolicy.messageCountValidationError(5, 5))
+        assertNotNull(ReplyPipelinePolicy.messageCountValidationError(1, 0))
+        assertNotNull(ReplyPipelinePolicy.messageCountValidationError(6, 5))
+
+        assertTrue(ReplyPipelinePolicy.replyOutputInstructions(1).contains("恰好 1 条"))
+        assertTrue(ReplyPipelinePolicy.replyOutputCorrection(1).contains("恰好包含 1 条"))
+        assertTrue(ReplyPipelinePolicy.reviewInstructions(1).contains("恰好 1 条"))
+
+        val normalPrompt = ReplyPipelinePolicy.replyOutputInstructions()
+        assertTrue(normalPrompt.contains("1 到 5 条"))
+        assertTrue(normalPrompt.contains("2 到 3 条"))
+        assertTrue(ReplyPipelinePolicy.reviewInstructions().contains("1 到 5 条"))
+    }
+
+    @Test
     fun simpleDirectQuestionUsesOneGenerationCall() {
         assertEquals(
             ReplyGenerationDepth.SINGLE,
