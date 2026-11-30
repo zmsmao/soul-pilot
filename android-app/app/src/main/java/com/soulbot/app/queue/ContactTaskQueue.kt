@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.soulbot.app.conversation.ConversationRowPolicy
 
 internal enum class ContactTaskState {
-    PENDING, PROCESSING, RETRY_WAIT, VERIFY_SEND, DONE
+    PENDING, PROCESSING, RETRY_WAIT, DONE
 }
 
 internal enum class ContactTaskOutcome {
@@ -98,6 +98,20 @@ internal class ContactTaskQueue(context: Context) :
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE contact_tasks ADD COLUMN requeue_count INTEGER NOT NULL DEFAULT 0")
         }
+        if (oldVersion < 3) {
+            db.update(
+                "contact_tasks",
+                ContentValues().apply {
+                    put("state", ContactTaskState.RETRY_WAIT.name)
+                    put("next_attempt_at", 0L)
+                    put("lease_until", 0L)
+                    put("last_error", "auto_recovered_from_send_verification")
+                    put("updated_at", System.currentTimeMillis())
+                },
+                "state='VERIFY_SEND'",
+                null,
+            )
+        }
     }
 
     /** Migrate only contacts with an outstanding ordinary-chat event; message text is never copied. */
@@ -157,7 +171,7 @@ internal class ContactTaskQueue(context: Context) :
                             val hasActionableEvents = cursor.getInt(5) != 0
                             val hasSuppressedEvents = cursor.getInt(6) != 0
                             val state = when {
-                                isUncertain -> ContactTaskState.VERIFY_SEND
+                                isUncertain -> ContactTaskState.PENDING
                                 hasActionableEvents -> ContactTaskState.PENDING
                                 hasSuppressedEvents -> ContactTaskState.DONE
                                 else -> ContactTaskState.PENDING
@@ -325,7 +339,7 @@ internal class ContactTaskQueue(context: Context) :
         )
     }
 
-    /** The oldest active contact blocks later contacts, including while it waits or needs send verification. */
+    /** The oldest active contact blocks later contacts, including during its bounded retry delay. */
     @Synchronized
     fun peekHead(): ContactTask? {
         val db = readableDatabase
@@ -333,7 +347,7 @@ internal class ContactTaskQueue(context: Context) :
             """SELECT contact_key, display_name, memory_thread_id, queue_order, state, outcome, attempt_count,
                       next_attempt_at, lease_until, unread_cleared, last_error, created_at, updated_at
                FROM contact_tasks
-               WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT','VERIFY_SEND')
+               WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT')
                ORDER BY queue_order ASC LIMIT 1""".trimIndent(),
             null,
         ).use { if (it.moveToFirst()) it.toTask() else null }
@@ -350,7 +364,7 @@ internal class ContactTaskQueue(context: Context) :
             val head = db.rawQuery(
                 """SELECT contact_key, state, next_attempt_at
                    FROM contact_tasks
-                   WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT','VERIFY_SEND')
+                   WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT')
                    ORDER BY queue_order ASC LIMIT 1""".trimIndent(),
                 null,
             ).use { cursor ->
@@ -471,40 +485,6 @@ internal class ContactTaskQueue(context: Context) :
         return requeued
     }
 
-    /** Resume the remaining bubbles after the user confirms only the uncertain send. */
-    @Synchronized
-    fun resumeAfterSendConfirmed(contactKey: String) {
-        if (contactKey.isBlank()) return
-        writableDatabase.update(
-            "contact_tasks",
-            ContentValues().apply {
-                put("state", ContactTaskState.PENDING.name)
-                put("lease_until", 0L)
-                put("next_attempt_at", 0L)
-                put("last_error", "user_confirmed_partial_send; resume_remaining_bubbles")
-                put("updated_at", System.currentTimeMillis())
-            },
-            "contact_key=? AND state='VERIFY_SEND'",
-            arrayOf(contactKey),
-        )
-    }
-
-    @Synchronized
-    fun markSendUncertain(contactKey: String, reason: String) {
-        if (contactKey.isBlank()) return
-        writableDatabase.update(
-            "contact_tasks",
-            ContentValues().apply {
-                put("state", ContactTaskState.VERIFY_SEND.name)
-                put("lease_until", 0L)
-                put("last_error", reason.take(240))
-                put("updated_at", System.currentTimeMillis())
-            },
-            "contact_key=? AND state IN ('PROCESSING','RETRY_WAIT','PENDING')",
-            arrayOf(contactKey),
-        )
-    }
-
     @Synchronized
     fun confirmSent(contactKey: String) {
         completeRegardlessOfState(contactKey, ContactTaskOutcome.SENT)
@@ -555,26 +535,6 @@ internal class ContactTaskQueue(context: Context) :
         )
     }
 
-    @Synchronized
-    fun retryAfterSendConfirmedNotSent(contactKey: String) {
-        if (contactKey.isBlank()) return
-        writableDatabase.update(
-            "contact_tasks",
-            ContentValues().apply {
-                put("state", ContactTaskState.PENDING.name)
-                put("outcome", "")
-                put("requeue_count", 0)
-                put("attempt_count", 0)
-                put("next_attempt_at", 0L)
-                put("lease_until", 0L)
-                put("last_error", "user_confirmed_not_sent")
-                put("updated_at", System.currentTimeMillis())
-            },
-            "contact_key=? AND state='VERIFY_SEND'",
-            arrayOf(contactKey),
-        )
-    }
-
     private fun completeRegardlessOfState(contactKey: String, outcome: ContactTaskOutcome) {
         if (contactKey.isBlank()) return
         writableDatabase.update(
@@ -587,7 +547,7 @@ internal class ContactTaskQueue(context: Context) :
                 put("last_error", "")
                 put("updated_at", System.currentTimeMillis())
             },
-            "contact_key=? AND state IN ('PENDING','PROCESSING','RETRY_WAIT','VERIFY_SEND')",
+            "contact_key=? AND state IN ('PENDING','PROCESSING','RETRY_WAIT')",
             arrayOf(contactKey),
         )
     }
@@ -604,7 +564,7 @@ internal class ContactTaskQueue(context: Context) :
     @Synchronized
     fun summaries(filter: InboxFilter, search: String = "", limit: Int = 100): List<ContactTaskSummary> {
         val states = when (filter) {
-            InboxFilter.OPEN -> listOf("PENDING", "PROCESSING", "RETRY_WAIT", "VERIFY_SEND")
+            InboxFilter.OPEN -> listOf("PENDING", "PROCESSING", "RETRY_WAIT")
             InboxFilter.SNOOZED -> emptyList()
             InboxFilter.DONE -> listOf("DONE")
         }
@@ -650,7 +610,7 @@ internal class ContactTaskQueue(context: Context) :
             ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
         }
         return mapOf(
-            InboxFilter.OPEN to count(listOf("PENDING", "PROCESSING", "RETRY_WAIT", "VERIFY_SEND")),
+            InboxFilter.OPEN to count(listOf("PENDING", "PROCESSING", "RETRY_WAIT")),
             InboxFilter.SNOOZED to 0,
             InboxFilter.DONE to count(listOf("DONE")),
         )
@@ -741,7 +701,7 @@ internal class ContactTaskQueue(context: Context) :
 
     companion object {
         private const val DB_NAME = "contact_task_queue.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val LEGACY_DB_NAME = "message_delivery_queue.db"
         private const val DEFAULT_LEASE_MS = 30L * 60L * 1000L
     }
