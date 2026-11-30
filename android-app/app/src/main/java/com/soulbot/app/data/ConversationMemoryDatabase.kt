@@ -626,7 +626,7 @@ class ConversationMemoryDatabase(context: Context) :
                 put("state", "RETRY_PREPARED")
                 put("updated_at", System.currentTimeMillis())
             },
-            "send_key=? AND state IN ('CLICKED','UNCERTAIN') AND body_occurrence_baseline>=0",
+            "send_key=? AND state IN ('CLICKED','UNCERTAIN','CLICK_REJECTED') AND body_occurrence_baseline>=0",
             arrayOf(sendKey),
         ) > 0
     }
