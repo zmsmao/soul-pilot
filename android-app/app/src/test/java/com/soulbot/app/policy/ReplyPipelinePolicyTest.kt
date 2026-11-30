@@ -51,42 +51,22 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
-    fun incompleteBatchRetriesOnlyWhileTheSameChatAndSendStateAreSafe() {
+    fun incompleteBatchAllowsExactlyOneRetryOnlyInTheSameChat() {
+        assertEquals(2, ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS)
         assertTrue(
             ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
                 chatOpen = true,
                 contactStillExpected = true,
                 incomingAnchorUnchanged = true,
-                sendUncertain = false,
                 completedAttempts = 1,
             ),
         )
-        assertTrue(
+        assertFalse(
             ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
                 chatOpen = true,
                 contactStillExpected = true,
                 incomingAnchorUnchanged = true,
-                sendUncertain = false,
                 completedAttempts = 2,
-            ),
-        )
-        assertEquals(3, ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS)
-        assertFalse(
-            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
-                chatOpen = true,
-                contactStillExpected = true,
-                incomingAnchorUnchanged = true,
-                sendUncertain = false,
-                completedAttempts = 3,
-            ),
-        )
-        assertFalse(
-            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
-                chatOpen = true,
-                contactStillExpected = true,
-                incomingAnchorUnchanged = true,
-                sendUncertain = true,
-                completedAttempts = 1,
             ),
         )
         assertFalse(
@@ -94,7 +74,6 @@ class ReplyPipelinePolicyTest {
                 chatOpen = true,
                 contactStillExpected = true,
                 incomingAnchorUnchanged = false,
-                sendUncertain = false,
                 completedAttempts = 1,
             ),
         )
@@ -103,7 +82,14 @@ class ReplyPipelinePolicyTest {
                 chatOpen = false,
                 contactStillExpected = true,
                 incomingAnchorUnchanged = true,
-                sendUncertain = false,
+                completedAttempts = 1,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = false,
+                incomingAnchorUnchanged = true,
                 completedAttempts = 1,
             ),
         )
