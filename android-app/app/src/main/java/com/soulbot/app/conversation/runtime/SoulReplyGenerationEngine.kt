@@ -479,7 +479,13 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             return null
         }
 
-        val requiresSemanticReview = depth != ReplyGenerationDepth.SINGLE || finalCandidate.size > 1
+        val requiresSemanticReview = ReplyPipelinePolicy.requiresSemanticReview(depth, finalCandidate.size)
+        RuntimeLog.record(
+            host.context,
+            "reply composition prepared; bubbles=${finalCandidate.size}; " +
+                "actions=${finalCandidate.joinToString(",") { it.action.wireValue }}; " +
+                "semanticReview=$requiresSemanticReview",
+        )
         if (requiresSemanticReview && SystemClock.elapsedRealtime() < deadline) {
             val transcript = ReplyPipelinePolicy.transcript(recentThread)
             val reviewInput = buildString {
