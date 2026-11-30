@@ -16,6 +16,7 @@ internal interface SoulMessageSenderHost {
     fun isOnChat(): Boolean
     fun splitReply(text: String): List<String>
     fun hasPendingQiyu(): Boolean
+    fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo>
     fun currentScreen(): SoulScreen
     fun memoryThreadId(contactName: String): String
     fun currentIncomingMessageKeys(contactName: String): List<String>
@@ -82,10 +83,13 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
     ): Boolean {
         if (attempt()) return true
         if (expectedContact.isNullOrBlank() || expectedEventAnchor == null || host.memoryDatabase == null) return false
-        fun retryIsSafe(): Boolean =
-            host.isRunning && host.isOnChat() && !host.hasPendingQiyu() &&
-                host.hasConfirmedConversationName(expectedContact) &&
-                host.currentIncomingMessageKeys(expectedContact).joinToString(",") == expectedEventAnchor
+        fun retryIsSafe(): Boolean = ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+            chatOpen = host.isRunning && host.isOnChat() && host.pendingIncomingVoiceBubbles().isEmpty() &&
+                !host.hasPendingQiyu(),
+            contactStillExpected = host.hasConfirmedConversationName(expectedContact),
+            incomingAnchorUnchanged = host.currentIncomingMessageKeys(expectedContact).joinToString(",") == expectedEventAnchor,
+            completedAttempts = 1,
+        )
 
         if (!retryIsSafe()) return false
         host.setNextStep("本批消息未全部确认，自动核对后补发一次", 1500)
