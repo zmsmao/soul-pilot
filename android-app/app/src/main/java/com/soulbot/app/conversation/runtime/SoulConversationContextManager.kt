@@ -341,4 +341,65 @@ internal class SoulConversationContextManager(private val host: SoulConversation
             incomingMessages.takeLast(3).forEach { db.recordContactMemory(threadId, it) }
         }
     }
+
+    /** Persist Qiyu opening batches bubble-by-bubble while keeping one batch fingerprint. */
+    fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        opening: OpeningContext?,
+        scene: ReplyScene,
+    ) {
+        if (opening == null) {
+            recordAutomatedInteraction(contactName, incomingMessages, replies, scene)
+            return
+        }
+        val cleanReplies = replies.map(String::trim).filter(String::isNotBlank)
+        if (cleanReplies.isEmpty()) return
+        val threadId = memoryThreadId(contactName)
+        runCatching {
+            val visibleThread = if (host.isOnChat() && host.isExpectedConversation(contactName)) {
+                host.readThread()
+            } else emptyList()
+            val visibleOutgoingTail = visibleThread.asReversed()
+                .takeWhile { it.first == "out" }
+                .asReversed()
+                .map { it.second }
+            val representedPrefixCount = (minOf(visibleOutgoingTail.size, cleanReplies.size) downTo 1)
+                .firstOrNull { count ->
+                    visibleOutgoingTail.takeLast(count).map(::comparableText) ==
+                        cleanReplies.take(count).map(::comparableText)
+                } ?: 0
+            if (visibleThread.isNotEmpty()) {
+                host.memoryDatabase?.syncVisibleThread(contactName, visibleThread, threadId, scene)
+            }
+            val missingReplies = cleanReplies.drop(representedPrefixCount)
+            missingReplies.forEach { reply ->
+                host.memoryDatabase?.recordMessage(contactName, "out", reply, threadId, scene)
+            }
+            if (visibleThread.isNotEmpty()) {
+                host.memoryDatabase?.updateConversationState(
+                    threadId, scene, visibleThread + missingReplies.map { "out" to it },
+                )
+            }
+        }.onFailure { error ->
+            RuntimeLog.record(
+                host.context,
+                "conversation memory write failed; contactId=${DiagnosticIdentity.contactId(host.context, contactName)}",
+                error,
+            )
+        }
+        val db = host.learningDatabase ?: return
+        val combined = cleanReplies.joinToString("\n")
+        runCatching {
+            db.recordSentOpening(opening.scene, host.openingFingerprint(combined, opening))
+        }.onFailure { error ->
+            RuntimeLog.record(host.context, "sent opening pattern write failed", error)
+        }
+        cleanReplies.forEach { reply ->
+            db.recordAutomatedReply(threadId, reply)
+            db.recordQualityEvent(contactName, reply, true, "sent")
+        }
+    }
+
 }

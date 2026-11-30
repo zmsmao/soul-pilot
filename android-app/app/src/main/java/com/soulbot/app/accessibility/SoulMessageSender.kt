@@ -45,7 +45,9 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
         idempotencyKey: String? = null,
         sceneOverride: ReplyScene? = null,
         expectedEventAnchor: String? = null,
-    ): Boolean = sendWithOneAutomaticRetry(expectedContact, expectedEventAnchor) {
+    ): Boolean = sendWithOneAutomaticRetry(
+        expectedContact, expectedEventAnchor, allowPendingQiyu = sceneOverride == ReplyScene.QIYU,
+    ) {
         sendOnce(text, expectedContact, inputTimeoutMs, onInputWritten, onSendClick, idempotencyKey, sceneOverride, expectedEventAnchor)
     }
 
@@ -53,6 +55,9 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
     fun send(
         messages: List<String>,
         expectedContact: String? = null,
+        inputTimeoutMs: Long? = null,
+        onInputWritten: (String) -> Unit = {},
+        onSendClick: () -> Unit = {},
         idempotencyKey: String? = null,
         sceneOverride: ReplyScene? = null,
         expectedEventAnchor: String? = null,
@@ -67,10 +72,15 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             return false
         }
         val text = batch.joinToString(10.toChar().toString())
-        return sendWithOneAutomaticRetry(expectedContact, expectedEventAnchor) {
+        return sendWithOneAutomaticRetry(
+            expectedContact, expectedEventAnchor, allowPendingQiyu = sceneOverride == ReplyScene.QIYU,
+        ) {
             sendOnce(
                 text = text,
                 expectedContact = expectedContact,
+                inputTimeoutMs = inputTimeoutMs,
+                onInputWritten = onInputWritten,
+                onSendClick = onSendClick,
                 idempotencyKey = idempotencyKey,
                 sceneOverride = sceneOverride,
                 expectedEventAnchor = expectedEventAnchor,
@@ -83,13 +93,14 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
     private fun sendWithOneAutomaticRetry(
         expectedContact: String?,
         expectedEventAnchor: String?,
+        allowPendingQiyu: Boolean = false,
         attempt: () -> Boolean,
     ): Boolean {
         if (attempt()) return true
         if (expectedContact.isNullOrBlank() || expectedEventAnchor == null || host.memoryDatabase == null) return false
         fun retryIsSafe(): Boolean = ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
             chatOpen = host.isRunning && host.isOnChat() && host.pendingIncomingVoiceBubbles().isEmpty() &&
-                !host.hasPendingQiyu(),
+                (allowPendingQiyu || !host.hasPendingQiyu()),
             contactStillExpected = host.hasConfirmedConversationName(expectedContact),
             incomingAnchorUnchanged = host.currentIncomingMessageKeys(expectedContact).joinToString(",") == expectedEventAnchor,
             completedAttempts = 1,

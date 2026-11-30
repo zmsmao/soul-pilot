@@ -462,12 +462,18 @@ class SoulBotService : AccessibilityService() {
     internal fun send(
         messages: List<String>,
         expectedContact: String? = null,
+        inputTimeoutMs: Long? = null,
+        onInputWritten: (String) -> Unit = {},
+        onSendClick: () -> Unit = {},
         idempotencyKey: String? = null,
         sceneOverride: ReplyScene? = null,
         expectedEventAnchor: String? = null,
     ): Boolean = messageSender.send(
         messages = messages,
         expectedContact = expectedContact,
+        inputTimeoutMs = inputTimeoutMs,
+        onInputWritten = onInputWritten,
+        onSendClick = onSendClick,
         idempotencyKey = idempotencyKey,
         sceneOverride = sceneOverride,
         expectedEventAnchor = expectedEventAnchor,
@@ -661,6 +667,16 @@ class SoulBotService : AccessibilityService() {
         replies: List<String>,
     ) = conversationContextManager.recordAutomatedInteraction(
         contactName, incomingMessages, replies,
+    )
+
+    internal fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        opening: OpeningContext?,
+        scene: ReplyScene,
+    ) = conversationContextManager.recordAutomatedInteraction(
+        contactName, incomingMessages, replies, opening, scene,
     )
 
     internal fun pendingReplyBatch(contactName: String): PendingReplyBatch? =

@@ -20,6 +20,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
     private val qiyuSeen = ConversationSeenTracker()
     private var pendingQiyu: PendingQiyu? = null
+    private val exhaustedQiyuEncounters = mutableSetOf<String>()
+
+    private fun encounterKey(signature: String, reason: String): String =
+        ConversationIdentity.digest(signature + "\u0000" + reason)
 
     fun hasPending(): Boolean = pendingQiyu != null
     fun clearPending() { pendingQiyu = null }
@@ -31,6 +35,12 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         val chatBtn = host.findVisibleById(SoulAccessibilityIds.ID_QIYU_CHAT) ?: return false
         val signature = host.textOf(host.findVisibleById(SoulAccessibilityIds.ID_QIYU_SIGNATURE))
         val reason = host.textOf(host.findVisibleById(SoulAccessibilityIds.ID_QIYU_REASON))
+        val key = encounterKey(signature, reason)
+        if (key in exhaustedQiyuEncounters) {
+            host.setNextStep("该奇遇铃会话的自动重处理次数已用完，返回列表")
+            host.gotoChatList()
+            return false
+        }
         val session = pendingQiyu?.takeIf {
             it.contactName.isBlank() && it.signature == signature && it.reason == reason
         } ?: PendingQiyu(signature, reason)
@@ -48,6 +58,27 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
     private fun deferQiyu(session: PendingQiyu, reason: String, status: String): Boolean {
         if (pendingQiyu !== session) return false
         session.failures++
+        if (!QiyuConversationPolicy.shouldAutoReprocess(session.failures)) {
+            val prepared = session.prepared
+            if (prepared != null && prepared.pendingEventKeys.isNotEmpty()) {
+                host.updateQueueEvents(
+                    session.contactName,
+                    prepared.pendingEventKeys,
+                    if (prepared.clickedSend) MessageQueueState.SEND_UNCERTAIN else MessageQueueState.RETRY_WAIT,
+                    "qiyu_auto_reprocess_limit_reached:$reason",
+                )
+            }
+            exhaustedQiyuEncounters += encounterKey(session.signature, session.reason)
+            pendingQiyu = null
+            RuntimeLog.record(
+                host.context,
+                "qiyu stopped; reason=automatic_reprocess_limit; failures=${session.failures}; " +
+                    "contactId=${DiagnosticIdentity.contactId(host.context, session.contactName)}",
+            )
+            host.setNextStep("奇遇铃自动重处理已用完，返回会话列表")
+            host.gotoChatList()
+            return false
+        }
         val delay = QiyuConversationPolicy.retryDelayMs(session.failures)
         session.retryAt = System.currentTimeMillis() + delay
         RuntimeLog.record(host.context,
@@ -149,7 +180,7 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         val finalReply = if (replying) {
             when (generationResult) {
                 null -> null
-                is ChatReplyGenerationResult.ReadyToSend -> generationResult.text
+                is ChatReplyGenerationResult.ReadyToSend -> generationResult.messages
                 is ChatReplyGenerationResult.NoReplyRequired -> {
                     if (host.pendingIncomingVoiceBubbles().isNotEmpty() ||
                         host.readThread() != thread ||
@@ -177,8 +208,8 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
                     return false
                 }
             }
-        } else host.generateValidatedOpening("优先生成奇遇铃开场", openingContext)
-        if (finalReply == null) {
+        } else host.generateValidatedOpeningMessages("优先生成奇遇铃开场", openingContext)
+        if (finalReply.isNullOrEmpty()) {
             if (host.pendingIncomingVoiceBubbles().isNotEmpty() || host.readThread() != thread ||
                 host.currentIncomingMessageKeys(contactName).joinToString(",") != eventAnchor
             ) {
@@ -193,10 +224,14 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         ) {
             return deferQiyu(session, "incoming_changed", "奇遇铃会话有变化，将按最新内容重新准备")
         }
-        val sendText = host.splitReply(finalReply).single()
+        val sendMessages = finalReply.map(String::trim).filter(String::isNotBlank)
+        val validationIssue = ReplyPipelinePolicy.replyMessagesValidationError(sendMessages)
+        if (validationIssue != null) {
+            return deferQiyu(session, "invalid_message_batch", "奇遇铃消息列表校验失败：$validationIssue")
+        }
         val prepared = QiyuPreparedReply(
-            sendText, thread, pending, openingContext.takeUnless { replying },
-            host.outgoingOccurrenceCount(sendText), eventAnchor, pendingEvents.map { it.key },
+            sendMessages, thread, pending, openingContext.takeUnless { replying },
+            sendMessages.map(host::outgoingOccurrenceCount), eventAnchor, pendingEvents.map { it.key },
         )
         session.prepared = prepared
         return sendPreparedQiyu(session, prepared)
@@ -208,10 +243,13 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         val input = host.findVisibleById(SoulAccessibilityIds.ID_INPUT_BOX)
             ?: return deferQiyu(session, "input_not_loaded", "奇遇铃输入框尚未读到，保留原草稿")
         val inputText = if (input.isShowingHintText) "" else host.textOf(input)
+        val allMessagesConfirmed = prepared.messages.indices.all { index ->
+            host.outgoingOccurrenceCount(prepared.messages[index]) > prepared.outgoingBefore[index]
+        }
         val recovery = QiyuConversationPolicy.sendRecovery(
-            host.outgoingOccurrenceCount(prepared.text) > prepared.outgoingBefore,
+            allMessagesConfirmed,
             prepared.clickedSend,
-            inputText == prepared.text,
+            !prepared.writtenText.isNullOrEmpty() && inputText == prepared.writtenText,
             prepared.attempts,
         )
         if (recovery == QiyuSendRecovery.CONFIRMED) return finishQiyuSend(session, prepared)
@@ -232,10 +270,10 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
             return deferQiyu(session, "incoming_changed_before_send", "奇遇铃收到新内容，已撤回未发送草稿并重新准备")
         }
         if (recovery == QiyuSendRecovery.WAIT_CONFIRMATION) {
-            return deferQiyu(session, "send_unconfirmed", "奇遇铃发送尚未确认，不重复点击，请检查当前输入框")
+            return deferQiyu(session, "send_unconfirmed", "奇遇铃发送结果暂不明确，停止额外点击并核对持久化记录")
         }
-        if (inputText.isNotEmpty() && inputText != prepared.text) {
-            return deferQiyu(session, "input_edited", "输入框已有其他内容，不覆盖你的草稿")
+        if (inputText.isNotEmpty() && inputText != prepared.writtenText) {
+            return deferQiyu(session, "input_edited", "输入框已有其他内容，停止自动发送并保留原内容")
         }
         prepared.attempts++
         host.setNextStep("立即发送奇遇铃私聊回复")
@@ -250,7 +288,7 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
             )
         }
         val sent = host.send(
-            prepared.text,
+            prepared.messages,
             contactName,
             QiyuConversationPolicy.LOAD_TIMEOUT_MS,
             onInputWritten = { prepared.writtenText = it },
@@ -287,7 +325,9 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         pendingQiyu = null
         qiyuSeen.markSeen(host.memoryThreadId(session.contactName), prepared.pendingEventKeys)
         host.updateQueueEvents(session.contactName, prepared.pendingEventKeys, MessageQueueState.SENT)
-        host.recordAutomatedInteraction(session.contactName, prepared.pending, prepared.text, prepared.opening, scene = ReplyScene.QIYU)
+        host.recordAutomatedInteraction(
+            session.contactName, prepared.pending, prepared.messages, prepared.opening, ReplyScene.QIYU,
+        )
         host.recordHistory(session.contactName,
             prepared.opening?.let { "奇遇铃资料：${it.content}" } ?: prepared.pending.joinToString("\n"), prepared.text)
         RuntimeLog.record(host.context,
@@ -309,14 +349,16 @@ private data class PendingQiyu(
 )
 
 private data class QiyuPreparedReply(
-    val text: String,
+    val messages: List<String>,
     val thread: List<Pair<String, String>>,
     val pending: List<String>,
     val opening: OpeningContext?,
-    val outgoingBefore: Int,
+    val outgoingBefore: List<Int>,
     val eventAnchor: String,
     val pendingEventKeys: List<String>,
     var attempts: Int = 0,
     var clickedSend: Boolean = false,
     var writtenText: String? = null,
-)
+) {
+    val text: String get() = messages.joinToString("\n")
+}

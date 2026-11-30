@@ -9,6 +9,10 @@ enum class QiyuDraftRefresh { DISCARD_EMPTY, CLEAR_OWNED_UNSENT, KEEP_OTHER_INPU
 object QiyuConversationPolicy {
     const val LOAD_TIMEOUT_MS = 8_000L
     const val MAX_SEND_ATTEMPTS = 2
+    const val MAX_AUTOMATIC_REPROCESSES = 1
+
+    fun shouldAutoReprocess(failureCount: Int): Boolean =
+        failureCount in 1..MAX_AUTOMATIC_REPROCESSES
 
     fun retryDelayMs(failures: Int): Long = when {
         failures <= 1 -> 1_500L
