@@ -15,7 +15,7 @@ internal enum class ReplyMessageAction(val wireValue: String) {
 
     companion object {
         fun fromWireValue(value: String?): ReplyMessageAction? =
-            entries.firstOrNull { it.wireValue == value?.trim()?.lowercase() }
+            values().firstOrNull { it.wireValue == value?.trim()?.lowercase() }
     }
 }
 
