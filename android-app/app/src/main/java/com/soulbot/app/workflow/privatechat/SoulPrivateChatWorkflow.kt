@@ -76,7 +76,7 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
         eventAnchor: String,
         stillExpected: () -> Boolean,
     ): Boolean {
-        repeat(MAX_BATCH_SEND_ATTEMPTS) { attempt ->
+        repeat(ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS) { attempt ->
             if (!host.isRunning || !host.isOnChat() || !stillExpected()) return false
             if (host.currentIncomingMessageKeys(name).joinToString(",") != eventAnchor) return false
 
@@ -89,22 +89,31 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 return true
             }
 
-            val incomingChanged = host.pendingIncomingVoiceBubbles().isNotEmpty() ||
-                host.currentIncomingMessageKeys(name).joinToString(",") != eventAnchor
-            if (incomingChanged || !host.isOnChat() || !stillExpected()) return false
-            if (host.hasUncertainSendAttempts(name)) {
-                RuntimeLog.record(
-                    host.context,
-                    "reply batch paused; reason=send_uncertain; contactId=${DiagnosticIdentity.contactId(host.context, name)}",
-                )
+            val incomingUnchanged = host.pendingIncomingVoiceBubbles().isEmpty() &&
+                host.currentIncomingMessageKeys(name).joinToString(",") == eventAnchor
+            val sendUncertain = host.hasUncertainSendAttempts(name)
+            val canRetry = ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = host.isRunning && host.isOnChat(),
+                contactStillExpected = stillExpected(),
+                incomingAnchorUnchanged = incomingUnchanged,
+                sendUncertain = sendUncertain,
+                completedAttempts = attempt + 1,
+            )
+            if (!canRetry) {
+                if (sendUncertain) {
+                    RuntimeLog.record(
+                        host.context,
+                        "reply batch paused; reason=send_uncertain; contactId=${DiagnosticIdentity.contactId(host.context, name)}",
+                    )
+                }
                 return false
             }
 
-            if (attempt < MAX_BATCH_SEND_ATTEMPTS - 1) {
+            if (attempt < ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS - 1) {
                 RuntimeLog.record(
                     host.context,
                     "reply batch retry in same chat; contactId=${DiagnosticIdentity.contactId(host.context, name)}; " +
-                        "attempt=${attempt + 2}/$MAX_BATCH_SEND_ATTEMPTS",
+                        "attempt=${attempt + 2}/${ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS}",
                 )
                 host.setNextStep("$name 正在继续发送剩余消息", BATCH_SEND_RETRY_DELAY_MS)
                 host.sleep(BATCH_SEND_RETRY_DELAY_MS)
@@ -500,7 +509,6 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
     }
 
     private companion object {
-        const val MAX_BATCH_SEND_ATTEMPTS = 3
         const val BATCH_SEND_RETRY_DELAY_MS = 1_500L
     }
 }
