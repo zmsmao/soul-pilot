@@ -38,7 +38,7 @@ class OpeningReplyPolicyTest {
         val prompt = OpeningReplyPolicy.prompt(context)
         assertTrue(prompt.contains("\"messages\""))
         assertTrue(prompt.contains("1到5条"))
-        assertTrue(prompt.contains("不强行增加"))
+        assertTrue(prompt.contains("一条已经足够时就只发一条"))
     }
 
     @Test fun openingBatchStillRejectsMultipleQuestionsAndOverlongBubbles() {
