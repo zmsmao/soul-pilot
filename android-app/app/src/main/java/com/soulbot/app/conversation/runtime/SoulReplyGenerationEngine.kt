@@ -568,7 +568,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                         ReplyNaturalness.rejectionReason(
                             bubble.text,
                             profile = profile,
-                            recentReplies = recentReplies + rejected + finalCandidate,
+                            recentReplies = recentReplies + rejected + finalCandidate.map(ReplyBubble::text),
                         )
                     }
                     if (revised.isNotEmpty() && revisedIssue == null) {
