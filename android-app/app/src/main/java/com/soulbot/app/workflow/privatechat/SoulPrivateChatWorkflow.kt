@@ -192,7 +192,9 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
 
             // This anchor is used only by the existing send idempotency guard; it is not queued.
             val eventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
-            val generationResult = host.generateValidatedChatReply(name, thread, focusIncoming)
+            val generationResult = host.generateValidatedChatReply(
+                name, thread, focusIncoming, maxMessages = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+            )
             when (generationResult) {
                 is ChatReplyGenerationResult.NoReplyRequired -> {
                     if (host.pendingIncomingVoiceBubbles().isNotEmpty() ||
@@ -311,7 +313,11 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
     }
 
     /** Continue in place: messages received in an open chat may no longer have a list badge. */
-    fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean {
+    fun replyToCurrentConversation(
+        name: String,
+        seen: ConversationSeenTracker,
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+    ): Boolean {
         if (!host.isRunning || !host.isOnChat() || !host.isExpectedConversation(name)) return false
         var processingCycles = 0
         replyCycle@ while (
@@ -355,7 +361,9 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             }
             val eventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
 
-            val generationResult = host.generateValidatedChatReply(name, thread, new)
+            val generationResult = host.generateValidatedChatReply(
+                name, thread, new, maxMessages = maxMessages,
+            )
             val generatedMessages = (generationResult as? ChatReplyGenerationResult.ReadyToSend)?.messages
             val reply = when (generationResult) {
                 is ChatReplyGenerationResult.ReadyToSend -> generationResult.text
