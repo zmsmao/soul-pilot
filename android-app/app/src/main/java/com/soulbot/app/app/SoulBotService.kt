@@ -617,6 +617,9 @@ class SoulBotService : AccessibilityService() {
     internal fun memoryThreadId(contactName: String): String =
         conversationContextManager.memoryThreadId(contactName)
 
+    internal fun hasConversationHistory(contactName: String, scene: ReplyScene = ReplyScene.CHAT): Boolean =
+        conversationMemoryDb?.hasHistory(memoryThreadId(contactName), scene) == true
+
     internal fun hasUncertainSendAttempts(contactName: String): Boolean =
         conversationMemoryDb?.hasUncertainSendAttempts(memoryThreadId(contactName)) == true
 
