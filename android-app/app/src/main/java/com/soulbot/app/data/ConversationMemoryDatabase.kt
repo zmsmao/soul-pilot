@@ -328,16 +328,20 @@ class ConversationMemoryDatabase(context: Context) :
                     storedBodyOccurrenceBaseline,
                 )
             } else {
-                val disposition = if (storedBodyHash != bodyHash) SendAttemptDisposition.UNCERTAIN
-                    else SendAttemptPolicy.disposition(
+                val bodyMatches = storedBodyHash == bodyHash
+                val disposition = when {
+                    !bodyMatches -> SendAttemptDisposition.UNCERTAIN
+                    existingState == "RETRY_PREPARED" -> SendAttemptDisposition.RETRY_READY
+                    else -> SendAttemptPolicy.disposition(
                         existingState,
                         bodyOccurrenceBaseline,
                         storedBodyOccurrenceBaseline,
                     )
+                }
                 result = SendAttemptReservation(
                     disposition,
                     storedBaseline,
-                    storedBodyOccurrenceBaseline,
+                    if (bodyMatches) storedBodyOccurrenceBaseline else -1,
                 )
             }
             db.delete(
@@ -570,7 +574,7 @@ class ConversationMemoryDatabase(context: Context) :
     fun hasUncertainSendAttempts(threadId: String): Boolean {
         if (threadId.isBlank()) return false
         readableDatabase.rawQuery(
-            "SELECT 1 FROM send_attempts WHERE thread_id=? AND state IN ('CLICKED','UNCERTAIN') LIMIT 1",
+            "SELECT 1 FROM send_attempts WHERE thread_id=? AND state IN ('CLICKED','UNCERTAIN','RETRY_CLICKED') LIMIT 1",
             arrayOf(threadId),
         ).use { return it.moveToFirst() }
     }
@@ -610,14 +614,35 @@ class ConversationMemoryDatabase(context: Context) :
     fun markSendAttemptPrepared(sendKey: String) = updateSendAttemptState(sendKey, "PREPARED")
     fun markSendAttemptUncertain(sendKey: String) = updateSendAttemptState(sendKey, "UNCERTAIN")
     fun markSendAttemptConfirmed(sendKey: String) = updateSendAttemptState(sendKey, "CONFIRMED")
+    fun markSendAttemptExhausted(sendKey: String) = updateSendAttemptState(sendKey, "EXHAUSTED")
+
+    /** Atomically spend the single retry token; it cannot be acquired a second time. */
+    fun prepareSendAttemptRetry(sendKey: String): Boolean {
+        if (sendKey.isBlank()) return false
+        return writableDatabase.update(
+            "send_attempts",
+            ContentValues().apply {
+                put("state", "RETRY_PREPARED")
+                put("updated_at", System.currentTimeMillis())
+            },
+            "send_key=? AND state IN ('CLICKED','UNCERTAIN') AND body_occurrence_baseline>=0",
+            arrayOf(sendKey),
+        ) > 0
+    }
 
     private fun updateSendAttemptState(sendKey: String, state: String) {
-        if (state !in setOf("PREPARED", "CLICKED", "UNCERTAIN", "CONFIRMED")) return
-        val values = ContentValues().apply {
-            put("state", state)
-            put("updated_at", System.currentTimeMillis())
+        if (state !in setOf("PREPARED", "CLICKED", "UNCERTAIN", "CONFIRMED", "EXHAUSTED")) return
+        val expression = when (state) {
+            "CLICKED" ->
+                "CASE WHEN state='RETRY_PREPARED' THEN 'RETRY_CLICKED' ELSE 'CLICKED' END"
+            "PREPARED", "UNCERTAIN" ->
+                "CASE WHEN state='RETRY_CLICKED' THEN 'EXHAUSTED' ELSE '$state' END"
+            else -> "'$state'"
         }
-        writableDatabase.update("send_attempts", values, "send_key=?", arrayOf(sendKey))
+        writableDatabase.execSQL(
+            "UPDATE send_attempts SET state=$expression, updated_at=? WHERE send_key=?",
+            arrayOf(System.currentTimeMillis(), sendKey),
+        )
     }
 
     fun seedLegacyHistory(items: List<HistoryItem>): Int {
