@@ -36,7 +36,7 @@ class OpeningReplyPolicyTest {
         )
         assertNull(OpeningReplyPolicy.batchRejectionReason(multiple, context, emptyList()))
         val prompt = OpeningReplyPolicy.prompt(context)
-        assertTrue(prompt.contains("\\"messages\\""))
+        assertTrue(prompt.contains("\"messages\""))
         assertTrue(prompt.contains("1到5条"))
         assertTrue(prompt.contains("不强行增加"))
     }
@@ -48,7 +48,7 @@ class OpeningReplyPolicyTest {
             ReplyBubble(ReplyMessageAction.ASK, "你平时去哪玩"),
         )
         assertNotNull(OpeningReplyPolicy.batchRejectionReason(multipleQuestions, context, emptyList()))
-        val overlong = listOf(ReplyBubble(ReplyMessageAction.REACT, "这真的是太有意思了哈哈哈"))
+        val overlong = listOf(ReplyBubble(ReplyMessageAction.REACT, "这真的是太有意思了哈哈哈哈"))
         assertNotNull(OpeningReplyPolicy.batchRejectionReason(overlong, context, emptyList()))
     }
 

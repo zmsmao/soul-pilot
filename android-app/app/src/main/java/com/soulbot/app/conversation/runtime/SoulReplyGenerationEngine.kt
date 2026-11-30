@@ -737,6 +737,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 context = context,
                 recent = recentPatterns,
                 profile = profile,
+                excludedReplies = rejected,
             )
             if (issue != null) {
                 qualityFailures++

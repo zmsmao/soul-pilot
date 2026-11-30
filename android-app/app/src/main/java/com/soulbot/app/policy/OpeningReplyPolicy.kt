@@ -18,14 +18,14 @@ object OpeningReplyPolicy {
 
     fun prompt(context: OpeningContext): String = buildString {
         append("这是${sceneLabel(context.scene)}的开场，不要求带问题或问号。")
-        append("有具体动态、兴趣或签名内容时，选一个细节自然回应，可以说一点看法；确实有值得好奇的内容时才问一个小问题。")
+        append("有具体动态、兴趣或签名内容时，优先选最值得回应的一个细节；只有确实还有另一个独立意思时才追加第二个动作。确实好奇时才问一个小问题。")
         append("不要把每次开场都写成复述资料后反问，不连问，不查户口，不故意制造悬念。")
         append("昵称仅用于识别联系人，星座、距离和地区仅为弱背景，没有必要提及；不要硬问取名故事、确认同城、根据星座推断性格。")
         append("匹配理由是系统提示，不是对方说过的话；距离近也不证明我们住在同一城市。")
         append("如果只有昵称、星座或同城等弱资料，允许一句简短普通招呼，不必强找话题，不解释昵称。")
         append("不要编造自己的经历、位置、爱好或与对方的共同经历，不伪造熟悉感，不为了口语化堆哈哈、表情和错别字。")
         append("这一轮允许由1到5条独立短消息组成，具体数量由内容决定；一条已经足够时就只发一条，只有确实存在多个不同表达动作时才拆成2到3条，绝不为凑数拆句或补话。")
-        append("每条不超过12个Unicode字符，标点和表情也计入；每条只表达一个动作，不能重复同一意思。最多一个自然问题，若有问题必须放在最后。")
+        append("每条不超过12个Unicode字符，标点和表情也计入，通常2到8个字符；每条只表达一个动作，不能重复同一意思。最多一个自然问题，若有问题必须放在最后。")
         append("只输出一个JSON对象，不要Markdown、分析或多个备选，格式：{\"messages\":[{\"action\":\"react\",\"text\":\"短消息\"}]}。action仅允许react、answer、share、banter、ask、close。")
     }
 
@@ -90,13 +90,14 @@ object OpeningReplyPolicy {
         context: OpeningContext,
         recent: List<OpeningFingerprint>,
         profile: ChatStyleProfile? = null,
+        excludedReplies: List<String> = emptyList(),
     ): String? {
         ReplyPipelinePolicy.replyBubblesValidationError(bubbles)?.let { return it }
         if (bubbles.sumOf { questionCount(it.text) } > 1) {
             return "整组开场最多保留一个有内容的问题"
         }
         val acceptedPatterns = recent.toMutableList()
-        val acceptedTexts = mutableListOf<String>()
+        val acceptedTexts = excludedReplies.toMutableList()
         for (bubble in bubbles) {
             val issue = ReplyNaturalness.rejectionReason(
                 bubble.text,
