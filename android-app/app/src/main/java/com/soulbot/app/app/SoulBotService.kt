@@ -598,7 +598,10 @@ class SoulBotService : AccessibilityService() {
         thread: List<Pair<String, String>>,
         focusIncoming: List<String>,
         scene: ReplyScene = ReplyScene.CHAT,
-    ): ChatReplyGenerationResult? = replyGenerationEngine.generateValidatedChatReply(contactName, thread, focusIncoming, scene)
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+    ): ChatReplyGenerationResult? = replyGenerationEngine.generateValidatedChatReply(
+        contactName, thread, focusIncoming, scene, maxMessages,
+    )
 
     internal fun generateValidatedOpening(
         action: String,
