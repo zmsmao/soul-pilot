@@ -91,6 +91,16 @@ object ReplyPipelinePolicy {
     fun requiresSemanticReview(depth: ReplyGenerationDepth, bubbleCount: Int): Boolean =
         depth != ReplyGenerationDepth.SINGLE || bubbleCount > 1
 
+    fun messageCountValidationError(messageCount: Int, maxMessages: Int): String? = when {
+        maxMessages !in 1..MAX_REPLY_MESSAGES -> "本次消息数量限制无效"
+        messageCount !in 1..maxMessages -> if (maxMessages == 1) {
+            "初次打招呼只能发送一条消息"
+        } else {
+            "消息气泡数量必须为 1 到 $maxMessages 条"
+        }
+        else -> null
+    }
+
     fun shouldRetryIncompleteBatchInPlace(
         chatOpen: Boolean,
         contactStillExpected: Boolean,
@@ -116,7 +126,17 @@ object ReplyPipelinePolicy {
         JSON 示例：{"intent":"询问工作","emotion":"neutral","context_anchor":"","reply_goal":"自然回答","reply_action":"answer","relationship_signal":"none","signal_confidence":0.1,"facts_to_use":[]}
     """.trimIndent()
 
-    fun replyOutputInstructions(): String = """
+    fun replyOutputInstructions(maxMessages: Int = MAX_REPLY_MESSAGES): String {
+        require(maxMessages in 1..MAX_REPLY_MESSAGES)
+        if (maxMessages == 1) return """
+            本次是对方第一次收到的打招呼回复，只能发送恰好一条短消息。只输出一个 JSON 对象：
+            {"messages":[{"action":"react","text":"短消息"}]}
+            先理解对方本轮真正说了什么，只选最值得回应的一个点，用一个表达动作自然回应。不要拆成多个气泡，不要同时展开多个话题，不为显得热情而补话。
+            每个 messages 元素必须同时包含 action 和 text。action 仅用于程序理解，不会发送给联系人；只允许 react、answer、share、banter、ask、close。
+            这一轮 messages 必须恰好 1 条。消息最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符（标点和表情也计入），通常 2 到 8 个字；不要为了变短而把自然口语截成残句。
+            不要求提问、附和或使用表情。只有确实自然且与对方内容相关时才提问；不编造经历，不复述资料，不写成书面语。
+        """.trimIndent()
+        return """
         本任务使用程序解析的结构化输出。只输出一个 JSON 对象，不要 Markdown、解释或隐藏思维过程：
         {"messages":[{"action":"react","text":"消息一"},{"action":"answer","text":"消息二"}]}
         你是在 Soul 上用手机和真人聊天，不是在写作文。先理解对方这轮真正说了什么、最值得回应的点，再判断你这轮有几个彼此独立、值得说出口的小意思，最后才决定发几个气泡。不要先写一段完整回复再拆句，也不要先定三条再凑内容。
@@ -139,11 +159,27 @@ object ReplyPipelinePolicy {
         对方：“最近有点累” -> {"messages":[{"action":"react","text":"辛苦啦"}]}
         发送数量由内容决定；actions 是内部标签，最终只返回 JSON，不发送标签。
     """.trimIndent()
+    }
 
-    fun replyOutputCorrection(): String =
-        "输出格式不合规；必须输出 messages 数组，每项包含 action（react/answer/share/banter/ask/close）和 text；数量为 1 到 $MAX_REPLY_MESSAGES 条，每条最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符"
+    fun replyOutputCorrection(maxMessages: Int = MAX_REPLY_MESSAGES): String {
+        require(maxMessages in 1..MAX_REPLY_MESSAGES)
+        return if (maxMessages == 1) {
+            "输出格式不合规；messages 必须恰好包含 1 条消息，每项包含 action 和 text，每条最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符；不要拆成多个气泡"
+        } else {
+            "输出格式不合规；必须输出 messages 数组，每项包含 action（react/answer/share/banter/ask/close）和 text；数量为 1 到 $maxMessages 条，每条最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符"
+        }
+    }
 
-    fun reviewInstructions(): String = """
+    fun reviewInstructions(maxMessages: Int = MAX_REPLY_MESSAGES): String {
+        require(maxMessages in 1..MAX_REPLY_MESSAGES)
+        if (maxMessages == 1) return """
+            你是独立的聊天消息组织审核器，不是直接聊天。当前是初次打招呼，只审核一条消息。
+            只输出 JSON：{"decision":"pass|rewrite|skip","issues":["问题代码"],"final_bubbles":[{"action":"react","text":"短消息"}]}
+            检查候选是否回应了对方最值得接的一点，是否自然、简短、像真人手机聊天；不要要求追加第二个气泡，不要把多个意思硬塞进同一条。
+            final_bubbles 必须恰好 1 条，每条最多 $MAX_MESSAGE_CODE_POINTS 个 Unicode 字符。action 与文本实际作用一致；不要求每条有标点、表情或问号。
+            如果内容自然且边界合适，decision=pass；需要修正时 decision=rewrite 并提供完整 final_bubbles；明确拒绝或要求停止联系才 skip。不要因短答或关系信号不明显而跳过。
+        """.trimIndent()
+        return """
         你是独立的聊天消息组织审核器，不是重新写一段完整文案。输入包含近期对话和已标注 action 的气泡候选；action 是内部标签，不会发给联系人。
         只输出 JSON：
         {"decision":"pass|rewrite|skip","issues":["问题代码"],"final_bubbles":[{"action":"react","text":"短消息"}]}
@@ -154,6 +190,7 @@ object ReplyPipelinePolicy {
         保留与原有聊天策略一致的轻度调侃和双方都接受的暧昧；假性时间框架与 Push-Pull 是允许选择的策略，不应被审核器一律删除或改写成保守客服语气。轻度假性时间框架（如短暂打招呼、朋友还在等、在互动高点先结束）不等同于虚构重大现实经历；判断是否适合，重点看语境、表达强度和互动反馈。不要把一次轻量框架扩写成复杂虚构行程、身份或承诺，也不要用时间压力逼迫对方回复、表态或透露隐私。策略按场景选择，不是每轮必用。上面列明的轻量时间框架是例外，不要把它等同于杜撰具体行程。不要虚构共同经历、工作、具体行程或承诺。
         不要求每条有标点、表情或问号；不强行追加“你呢”。issues 使用短代码，例如 MISSED_POINT、ACTION_MISMATCH、MERGE_BUBBLES、SPLIT_TOO_MUCH、DUPLICATE_MEANING、TOO_FORMAL、UNNEEDED_QUESTION、UNSUPPORTED_FACT。
     """.trimIndent()
+    }
 
     fun parseAnalysis(raw: String?): ReplyIntentAnalysis? {
         val json = extractJson(raw) ?: return null
