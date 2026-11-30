@@ -110,7 +110,8 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             host.gotoSoulPlanet()
             return false
         }
-        val hasConversationHistory = host.hasConversationHistory(contactName, ReplyScene.SOUL_MATCH)
+        val hasConversationHistory = host.hasConversationHistory(contactName, ReplyScene.SOUL_MATCH) ||
+            thread.any { it.first == "out" }
         val firstContactMessageLimit = ReplyPipelinePolicy.maxMessagesForContact(hasConversationHistory)
         val route = OpeningConversationRoute.action(thread, hasConversationHistory)
         host.learnFromManualReplies(contactName, thread, ReplyScene.SOUL_MATCH)
