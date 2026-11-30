@@ -25,6 +25,35 @@ import org.junit.Test
 class OpeningReplyPolicyTest {
     private val nameOnly = OpeningContext(ReplyScene.SOUL_MATCH, contactName = "半盏清酒", zodiac = "双子座")
 
+    @Test fun openingMustContainExactlyOneMessage() {
+        val one = listOf(ReplyBubble(ReplyMessageAction.REACT, "嗨，来打个招呼"))
+        assertNull(OpeningReplyPolicy.batchRejectionReason(one, nameOnly, emptyList()))
+
+        val context = nameOnly.copy(content = "今天逛街了，还吃了火锅")
+        val multiple = listOf(
+            ReplyBubble(ReplyMessageAction.REACT, "火锅不错诶"),
+            ReplyBubble(ReplyMessageAction.ASK, "去哪逛了"),
+        )
+        assertNotNull(OpeningReplyPolicy.batchRejectionReason(multiple, context, emptyList()))
+
+        val prompt = OpeningReplyPolicy.prompt(context)
+        assertTrue(prompt.contains("\"messages\""))
+        assertTrue(prompt.contains("固定只发送一条"))
+        assertFalse(prompt.contains("1到5条"))
+        assertTrue(OpeningReplyPolicy.outputCorrection().contains("messages必须恰好1条"))
+    }
+
+    @Test fun openingBatchStillRejectsMultipleQuestionsAndOverlongBubbles() {
+        val context = nameOnly.copy(content = "刚搬来成都生活")
+        val multipleQuestions = listOf(
+            ReplyBubble(ReplyMessageAction.ASK, "你也是成都的吗"),
+            ReplyBubble(ReplyMessageAction.ASK, "你平时去哪玩"),
+        )
+        assertNotNull(OpeningReplyPolicy.batchRejectionReason(multipleQuestions, context, emptyList()))
+        val overlong = listOf(ReplyBubble(ReplyMessageAction.REACT, "这真的是太有意思了哈哈哈哈"))
+        assertNotNull(OpeningReplyPolicy.batchRejectionReason(overlong, context, emptyList()))
+    }
+
     @Test fun acceptsOrdinaryGreetingWithOnlyWeakProfileFields() {
         assertNull(OpeningReplyPolicy.rejectionReason("嗨，来打个招呼", nameOnly, emptyList()))
         assertTrue(OpeningReplyPolicy.prompt(nameOnly).contains("不要求带问题"))

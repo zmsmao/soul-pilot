@@ -408,11 +408,10 @@ class SoulBotService : AccessibilityService() {
 
     // ===== 拆分回复 =====
 
-    internal fun splitReply(text: String): List<String> {
-        // Model formatting must not turn one thought into three incomplete bubbles.
-        val singleBubble = text.trim().replace(Regex("""\s*\n+\s*"""), " ")
-        return listOf(singleBubble)
-    }
+    internal fun splitReply(text: String): List<String> =
+        text.split(Regex("""\r?\n+"""))
+            .map(String::trim)
+            .filter(String::isNotBlank)
 
     // ===== 发送（仅聊天界面） =====
 
@@ -459,6 +458,27 @@ class SoulBotService : AccessibilityService() {
         expectedEventAnchor = expectedEventAnchor,
     )
 
+    /** Shared structured batch dispatch for all private-chat entrypoints. */
+    internal fun send(
+        messages: List<String>,
+        expectedContact: String? = null,
+        inputTimeoutMs: Long? = null,
+        onInputWritten: (String) -> Unit = {},
+        onSendClick: () -> Unit = {},
+        idempotencyKey: String? = null,
+        sceneOverride: ReplyScene? = null,
+        expectedEventAnchor: String? = null,
+    ): Boolean = messageSender.send(
+        messages = messages,
+        expectedContact = expectedContact,
+        inputTimeoutMs = inputTimeoutMs,
+        onInputWritten = onInputWritten,
+        onSendClick = onSendClick,
+        idempotencyKey = idempotencyKey,
+        sceneOverride = sceneOverride,
+        expectedEventAnchor = expectedEventAnchor,
+    )
+
     // ===== 读聊天消息（仅聊天界面） =====
 
     internal fun messageRole(item: AccessibilityNodeInfo, avatars: List<AccessibilityNodeInfo>, readReceipts: List<AccessibilityNodeInfo>): String = messageReader.messageRole(item, avatars, readReceipts)
@@ -495,6 +515,16 @@ class SoulBotService : AccessibilityService() {
         state: MessageQueueState,
         reason: String = "",
     ) = conversationContextManager.updateQueueEvents(contactName, eventKeys, state, reason)
+
+    internal fun retryQueueEvents(
+        contactName: String,
+        eventKeys: List<String>,
+        reason: String,
+        retryDelayOverrideMs: Long? = null,
+    ) = conversationContextManager.retryQueueEvents(contactName, eventKeys, reason, retryDelayOverrideMs)
+
+    internal fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int =
+        conversationContextManager.maxQueueEventAttemptCount(contactName, eventKeys)
 
 
     internal fun unseenIncomingEvents(
@@ -568,15 +598,27 @@ class SoulBotService : AccessibilityService() {
         thread: List<Pair<String, String>>,
         focusIncoming: List<String>,
         scene: ReplyScene = ReplyScene.CHAT,
-    ): ChatReplyGenerationResult? = replyGenerationEngine.generateValidatedChatReply(contactName, thread, focusIncoming, scene)
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+    ): ChatReplyGenerationResult? = replyGenerationEngine.generateValidatedChatReply(
+        contactName, thread, focusIncoming, scene, maxMessages,
+    )
 
     internal fun generateValidatedOpening(
         action: String,
         context: OpeningContext,
     ): String? = replyGenerationEngine.generateValidatedOpening(action, context)
 
+    /** Keep the existing one-line opening prompt; normalize its output to the common batch type. */
+    internal fun generateValidatedOpeningMessages(
+        action: String,
+        context: OpeningContext,
+    ): List<String>? = replyGenerationEngine.generateValidatedOpeningMessages(action, context)
+
     internal fun memoryThreadId(contactName: String): String =
         conversationContextManager.memoryThreadId(contactName)
+
+    internal fun hasConversationHistory(contactName: String, scene: ReplyScene = ReplyScene.CHAT): Boolean =
+        conversationMemoryDb?.hasHistory(memoryThreadId(contactName), scene) == true
 
     internal fun hasUncertainSendAttempts(contactName: String): Boolean =
         conversationMemoryDb?.hasUncertainSendAttempts(memoryThreadId(contactName)) == true
@@ -635,6 +677,30 @@ class SoulBotService : AccessibilityService() {
         contactName, incomingMessages, reply, opening, scene,
     )
 
+    internal fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+    ) = conversationContextManager.recordAutomatedInteraction(
+        contactName, incomingMessages, replies,
+    )
+
+    internal fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        opening: OpeningContext?,
+        scene: ReplyScene,
+    ) = conversationContextManager.recordAutomatedInteraction(
+        contactName, incomingMessages, replies, opening, scene,
+    )
+
+    internal fun pendingReplyBatch(contactName: String): PendingReplyBatch? =
+        conversationContextManager.pendingReplyBatch(contactName)
+
+    internal fun cancelPendingReplyBatch(contactName: String, eventAnchor: String) =
+        conversationContextManager.cancelPendingReplyBatch(contactName, eventAnchor)
+
     internal fun hasPendingQiyu(): Boolean = qiyuWorkflow.hasPending()
 
     internal fun clearPendingQiyu() = qiyuWorkflow.clearPending()
@@ -680,8 +746,11 @@ class SoulBotService : AccessibilityService() {
         running && isOnChat() && isExpectedConversation(name) &&
             (pendingIncomingVoiceBubbles().isNotEmpty() || incomingSignature(readThread()) != incomingSignature(thread))
 
-    internal fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean =
-        privateChatWorkflow.replyToCurrentConversation(name, seen)
+    internal fun replyToCurrentConversation(
+        name: String,
+        seen: ConversationSeenTracker,
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+    ): Boolean = privateChatWorkflow.replyToCurrentConversation(name, seen, maxMessages)
 
     // ===== 收到的新招呼 =====
 

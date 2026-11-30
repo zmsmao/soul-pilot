@@ -18,13 +18,15 @@ object OpeningReplyPolicy {
 
     fun prompt(context: OpeningContext): String = buildString {
         append("这是${sceneLabel(context.scene)}的开场，不要求带问题或问号。")
-        append("有具体动态、兴趣或签名内容时，选一个细节自然回应，可以说一点看法；确实有值得好奇的内容时才问一个小问题。")
+        append("有具体动态、兴趣或签名内容时，只选最值得回应的一个细节，一个气泡只保留一个表达动作。确实好奇时才问一个小问题，不同时展开多个话题。")
         append("不要把每次开场都写成复述资料后反问，不连问，不查户口，不故意制造悬念。")
         append("昵称仅用于识别联系人，星座、距离和地区仅为弱背景，没有必要提及；不要硬问取名故事、确认同城、根据星座推断性格。")
         append("匹配理由是系统提示，不是对方说过的话；距离近也不证明我们住在同一城市。")
         append("如果只有昵称、星座或同城等弱资料，允许一句简短普通招呼，不必强找话题，不解释昵称。")
         append("不要编造自己的经历、位置、爱好或与对方的共同经历，不伪造熟悉感，不为了口语化堆哈哈、表情和错别字。")
-        append("只输出自然简短的聊天正文，不输出分析或多个备选。")
+        append("初次开场固定只发送一条短消息。只选最值得回应的一个细节或表达动作；如果资料里有多个话题，优先取舍，不要拆成多个气泡，也不要为了显得热情而补话。")
+        append("每条不超过12个Unicode字符，标点和表情也计入，通常2到8个字符；每条只表达一个动作，不能重复同一意思。最多一个自然问题，若有问题必须放在最后。")
+        append("只输出一个JSON对象，不要Markdown、分析或多个备选，格式：{\"messages\":[{\"action\":\"react\",\"text\":\"短消息\"}]}。action仅允许react、answer、share、banter、ask、close。")
     }
 
     fun fingerprint(text: String, context: OpeningContext): OpeningFingerprint {
@@ -81,6 +83,39 @@ object OpeningReplyPolicy {
         }
         return null
     }
+
+    /** Validate each bubble independently and in sequence, including repetition inside this batch. */
+    fun batchRejectionReason(
+        bubbles: List<ReplyBubble>,
+        context: OpeningContext,
+        recent: List<OpeningFingerprint>,
+        profile: ChatStyleProfile? = null,
+        excludedReplies: List<String> = emptyList(),
+    ): String? {
+        ReplyPipelinePolicy.replyBubblesValidationError(bubbles)?.let { return it }
+        if (bubbles.size != 1) {
+            return "初次开场只能发送一条消息；请选最值得回应的一个意思，合并成一条短消息"
+        }
+        if (bubbles.sumOf { questionCount(it.text) } > 1) {
+            return "整组开场最多保留一个有内容的问题"
+        }
+        val acceptedPatterns = recent.toMutableList()
+        val acceptedTexts = excludedReplies.toMutableList()
+        for (bubble in bubbles) {
+            val issue = ReplyNaturalness.rejectionReason(
+                bubble.text,
+                profile = profile,
+                recentReplies = acceptedTexts,
+            ) ?: rejectionReason(bubble.text, context, acceptedPatterns)
+            if (issue != null) return issue
+            acceptedTexts += bubble.text
+            acceptedPatterns += fingerprint(bubble.text, context)
+        }
+        return null
+    }
+
+    fun outputCorrection(): String =
+        "开场输出格式不合规。只输出JSON对象 {\"messages\":[{\"action\":\"react\",\"text\":\"短消息\"}]}；messages必须恰好1条，且最多12个Unicode字符；不要拆成多个气泡。"
 
     /** Model hints deliberately contain no normalized text or another contact's details. */
     fun recentPatternHint(recent: List<OpeningFingerprint>): String {

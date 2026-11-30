@@ -38,15 +38,25 @@ internal interface SoulMatchHost : SoulWorkflowHost {
         thread: List<Pair<String, String>>,
         focusIncoming: List<String>,
         scene: ReplyScene,
+        maxMessages: Int,
     ): ChatReplyGenerationResult?
     fun generateValidatedOpening(action: String, context: OpeningContext): String?
+    fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>?
     fun currentConversationHasChanged(name: String, thread: List<Pair<String, String>>): Boolean
     fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean
+    fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker, maxMessages: Int): Boolean
     fun isOnChat(): Boolean
     fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo>
     fun thinkDelay(): Long
     fun send(
         text: String,
+        expectedContact: String? = null,
+        idempotencyKey: String? = null,
+        sceneOverride: ReplyScene? = null,
+        expectedEventAnchor: String? = null,
+    ): Boolean
+    fun send(
+        messages: List<String>,
         expectedContact: String? = null,
         idempotencyKey: String? = null,
         sceneOverride: ReplyScene? = null,
@@ -59,6 +69,14 @@ internal interface SoulMatchHost : SoulWorkflowHost {
         opening: OpeningContext? = null,
         scene: ReplyScene = opening?.scene ?: ReplyScene.CHAT,
     )
+    fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        opening: OpeningContext,
+        scene: ReplyScene,
+    )
+    fun recordAutomatedInteraction(contactName: String, incomingMessages: List<String>, replies: List<String>)
     fun recordHistory(contactName: String, context: String, reply: String)
     fun isSoulPlanetSurface(): Boolean
 }

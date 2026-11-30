@@ -123,6 +123,25 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         deliveryQueue.updateEvents(memoryThreadId(contactName), eventKeys, state, reason)
     }
 
+    fun retryQueueEvents(
+        contactName: String,
+        eventKeys: List<String>,
+        reason: String,
+        retryDelayOverrideMs: Long? = null,
+    ) {
+        if (eventKeys.isEmpty()) return
+        deliveryQueue.retryEvents(
+            threadId = memoryThreadId(contactName),
+            eventKeys = eventKeys,
+            error = reason,
+            maxAttempts = MessageQueuePolicy.MAX_AUTOMATIC_RETRIES,
+            retryDelayOverrideMs = retryDelayOverrideMs,
+        )
+    }
+
+    fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int =
+        deliveryQueue.maxAttemptCount(memoryThreadId(contactName), eventKeys)
+
     fun currentNativeSoulUserId(): String? {
         if (!host.isOnChat()) return null
         var node = host.findVisibleById(SoulAccessibilityIds.ID_PROFILE_NAME)
@@ -211,6 +230,12 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         }
         scheduleContactMemoryExtraction(threadId, scene)
         val db = host.learningDatabase ?: return
+        // A previous run may have sent only part of a persisted batch. Mark all
+        // intended bubbles as automated before extracting any manual style samples.
+        host.memoryDatabase?.confirmedBatchMessages(threadId, scene)
+            ?.forEach { db.recordAutomatedReply(threadId, it) }
+        host.memoryDatabase?.pendingReplyBatch(threadId, scene)?.messages
+            ?.forEach { db.recordAutomatedReply(threadId, it) }
         val manualSamples = ManualStyleLearner.extract(thread, scene) { reply ->
             db.isAutomatedReply(threadId, reply)
         }
@@ -222,6 +247,75 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         }
     }
 
+    fun pendingReplyBatch(contactName: String, scene: ReplyScene = ReplyScene.CHAT) =
+        host.memoryDatabase?.pendingReplyBatch(memoryThreadId(contactName), scene)
+
+    fun cancelPendingReplyBatch(
+        contactName: String,
+        eventAnchor: String,
+        scene: ReplyScene = ReplyScene.CHAT,
+    ) {
+        host.memoryDatabase?.cancelPendingReplyBatch(memoryThreadId(contactName), scene, eventAnchor)
+    }
+
+    /** Record each sent bubble independently so future context preserves real chat rhythm. */
+    fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        scene: ReplyScene = ReplyScene.CHAT,
+    ) {
+        val cleanReplies = replies.map(String::trim).filter(String::isNotBlank)
+        if (cleanReplies.isEmpty()) return
+        val threadId = memoryThreadId(contactName)
+        runCatching {
+            val canReadCurrentThread = host.isOnChat() && host.isExpectedConversation(contactName)
+            val visibleThread = if (canReadCurrentThread) host.readThread() else emptyList()
+            val visibleOutgoingTail = visibleThread.asReversed()
+                .takeWhile { it.first == "out" }
+                .asReversed()
+                .map { it.second }
+            val representedPrefixCount = (minOf(visibleOutgoingTail.size, cleanReplies.size) downTo 1)
+                .firstOrNull { count ->
+                    visibleOutgoingTail.takeLast(count).map(::comparableText) ==
+                        cleanReplies.take(count).map(::comparableText)
+                } ?: 0
+
+            if (visibleThread.isNotEmpty()) {
+                // Sync the actual UI transcript first. Record only bubbles that the
+                // accessibility snapshot has not yet exposed, preserving their order.
+                host.memoryDatabase?.syncVisibleThread(contactName, visibleThread, threadId, scene)
+            }
+            val missingReplies = cleanReplies.drop(representedPrefixCount)
+            missingReplies.forEach { reply ->
+                host.memoryDatabase?.recordMessage(contactName, "out", reply, threadId, scene)
+            }
+            val stateThread = if (visibleThread.isNotEmpty()) {
+                visibleThread + missingReplies.map { "out" to it }
+            } else {
+                emptyList()
+            }
+            if (stateThread.isNotEmpty()) {
+                host.memoryDatabase?.updateConversationState(threadId, scene, stateThread)
+            }
+        }.onFailure { error ->
+            RuntimeLog.record(
+                host.context,
+                "conversation memory write failed; contactId=${DiagnosticIdentity.contactId(host.context, contactName)}",
+                error,
+            )
+        }
+        scheduleContactMemoryExtraction(threadId, scene)
+        val db = host.learningDatabase ?: return
+        cleanReplies.forEach { reply ->
+            db.recordAutomatedReply(threadId, reply)
+            db.recordQualityEvent(contactName, reply, true, "sent")
+        }
+        if (Prefs.getContactMemoryEnabled(host.context)) {
+            incomingMessages.takeLast(3).forEach { db.recordContactMemory(threadId, it) }
+        }
+    }
+
     fun recordAutomatedInteraction(
         contactName: String,
         incomingMessages: List<String>,
@@ -229,6 +323,10 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         opening: OpeningContext? = null,
         scene: ReplyScene = opening?.scene ?: ReplyScene.CHAT,
     ) {
+        if (opening == null) {
+            recordAutomatedInteraction(contactName, incomingMessages, listOf(reply), scene)
+            return
+        }
         val threadId = memoryThreadId(contactName)
         runCatching {
             host.memoryDatabase?.recordMessage(contactName, "out", reply, threadId, scene)
@@ -262,4 +360,65 @@ internal class SoulConversationContextManager(private val host: SoulConversation
             incomingMessages.takeLast(3).forEach { db.recordContactMemory(threadId, it) }
         }
     }
+
+    /** Persist Qiyu opening batches bubble-by-bubble while keeping one batch fingerprint. */
+    fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        opening: OpeningContext?,
+        scene: ReplyScene,
+    ) {
+        if (opening == null) {
+            recordAutomatedInteraction(contactName, incomingMessages, replies, scene)
+            return
+        }
+        val cleanReplies = replies.map(String::trim).filter(String::isNotBlank)
+        if (cleanReplies.isEmpty()) return
+        val threadId = memoryThreadId(contactName)
+        runCatching {
+            val visibleThread = if (host.isOnChat() && host.isExpectedConversation(contactName)) {
+                host.readThread()
+            } else emptyList()
+            val visibleOutgoingTail = visibleThread.asReversed()
+                .takeWhile { it.first == "out" }
+                .asReversed()
+                .map { it.second }
+            val representedPrefixCount = (minOf(visibleOutgoingTail.size, cleanReplies.size) downTo 1)
+                .firstOrNull { count ->
+                    visibleOutgoingTail.takeLast(count).map(::comparableText) ==
+                        cleanReplies.take(count).map(::comparableText)
+                } ?: 0
+            if (visibleThread.isNotEmpty()) {
+                host.memoryDatabase?.syncVisibleThread(contactName, visibleThread, threadId, scene)
+            }
+            val missingReplies = cleanReplies.drop(representedPrefixCount)
+            missingReplies.forEach { reply ->
+                host.memoryDatabase?.recordMessage(contactName, "out", reply, threadId, scene)
+            }
+            if (visibleThread.isNotEmpty()) {
+                host.memoryDatabase?.updateConversationState(
+                    threadId, scene, visibleThread + missingReplies.map { "out" to it },
+                )
+            }
+        }.onFailure { error ->
+            RuntimeLog.record(
+                host.context,
+                "conversation memory write failed; contactId=${DiagnosticIdentity.contactId(host.context, contactName)}",
+                error,
+            )
+        }
+        val db = host.learningDatabase ?: return
+        val combined = cleanReplies.joinToString("\n")
+        runCatching {
+            db.recordSentOpening(opening.scene, host.openingFingerprint(combined, opening))
+        }.onFailure { error ->
+            RuntimeLog.record(host.context, "sent opening pattern write failed", error)
+        }
+        cleanReplies.forEach { reply ->
+            db.recordAutomatedReply(threadId, reply)
+            db.recordQualityEvent(contactName, reply, true, "sent")
+        }
+    }
+
 }

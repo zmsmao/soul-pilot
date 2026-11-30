@@ -79,6 +79,24 @@ internal object ConversationIdentity {
     ): String? = messageKeys.takeIf { it.isNotEmpty() }
         ?.let { sendKey(threadId, scene, it, body) }
 
+    /** Stable batch identity; use the body hash only when Soul exposes no message keys. */
+    fun replyBatchKey(
+        threadId: String,
+        scene: String,
+        messageKeys: List<String>,
+        body: String,
+    ): String = digest(
+        listOf(
+            "reply-batch",
+            threadId,
+            scene,
+            messageKeys.joinToString(",").ifBlank { "body:" + digest(normalize(body)) },
+        ).joinToString("\u0000"),
+    )
+
+    /** Stable per-bubble key; each bubble can be confirmed or resumed independently. */
+    fun replySendPartKey(batchKey: String, partIndex: Int): String =
+        digest(listOf("reply-batch-part", batchKey, partIndex.coerceAtLeast(0).toString()).joinToString("\u0000"))
     fun messageKey(
         threadId: String,
         nativeMessageId: String?,

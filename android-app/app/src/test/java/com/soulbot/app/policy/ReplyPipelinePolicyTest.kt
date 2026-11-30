@@ -15,6 +15,7 @@ import com.soulbot.app.workflow.qiyu.*
 import com.soulbot.app.workflow.square.*
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -30,6 +31,41 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun everyMultiBubbleReplyRequiresSemanticReviewEvenForSimpleTurns() {
+        assertEquals(false, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.SINGLE, 1))
+        assertEquals(true, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.SINGLE, 2))
+        assertEquals(true, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.REVIEW, 1))
+        assertEquals(true, ReplyPipelinePolicy.requiresSemanticReview(ReplyGenerationDepth.ANALYZE_AND_REVIEW, 1))
+    }
+
+    @Test
+    fun firstGreetingReplyIsSingleMessageWithoutChangingNormalChatLimit() {
+        assertNull(ReplyPipelinePolicy.messageCountValidationError(1, 1))
+        assertNotNull(ReplyPipelinePolicy.messageCountValidationError(2, 1))
+        assertNull(ReplyPipelinePolicy.messageCountValidationError(5, 5))
+        assertNotNull(ReplyPipelinePolicy.messageCountValidationError(1, 0))
+        assertNotNull(ReplyPipelinePolicy.messageCountValidationError(6, 5))
+
+        assertTrue(ReplyPipelinePolicy.replyOutputInstructions(1).contains("恰好 1 条"))
+        assertTrue(ReplyPipelinePolicy.replyOutputCorrection(1).contains("恰好包含 1 条"))
+        assertTrue(ReplyPipelinePolicy.reviewInstructions(1).contains("恰好 1 条"))
+
+        val normalPrompt = ReplyPipelinePolicy.replyOutputInstructions()
+        assertTrue(normalPrompt.contains("1 到 5 条"))
+        assertTrue(normalPrompt.contains("2 到 3 条"))
+        assertTrue(ReplyPipelinePolicy.reviewInstructions().contains("1 到 5 条"))
+    }
+
+    @Test
+    fun firstContactLimitDependsOnConversationHistory() {
+        assertEquals(1, ReplyPipelinePolicy.maxMessagesForContact(hasConversationHistory = false))
+        assertEquals(
+            ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+            ReplyPipelinePolicy.maxMessagesForContact(hasConversationHistory = true),
+        )
+    }
+
+    @Test
     fun simpleDirectQuestionUsesOneGenerationCall() {
         assertEquals(
             ReplyGenerationDepth.SINGLE,
@@ -37,6 +73,61 @@ class ReplyPipelinePolicyTest {
                 listOf("in" to "做什么工作的？"),
                 listOf("做什么工作的？"),
                 false,
+            ),
+        )
+    }
+
+    @Test
+    fun changedIncomingContextMayBeReprocessedOnlyOnce() {
+        assertEquals(1, ReplyPipelinePolicy.MAX_NEW_MESSAGE_REPROCESSES)
+        assertEquals(2, ReplyPipelinePolicy.MAX_CONVERSATION_PROCESSING_CYCLES)
+        assertEquals(15_000L, ReplyPipelinePolicy.MESSAGE_INPUT_TIMEOUT_MS)
+        assertTrue(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(0))
+        assertFalse(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(1))
+        assertFalse(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(2))
+    }
+
+    @Test
+    fun incompleteBatchAllowsExactlyOneRetryOnlyInTheSameChat() {
+        assertEquals(2, ReplyPipelinePolicy.MAX_IN_PLACE_BATCH_SEND_ATTEMPTS)
+        assertTrue(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                completedAttempts = 1,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                completedAttempts = 2,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = false,
+                completedAttempts = 1,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = false,
+                contactStillExpected = true,
+                incomingAnchorUnchanged = true,
+                completedAttempts = 1,
+            ),
+        )
+        assertFalse(
+            ReplyPipelinePolicy.shouldRetryIncompleteBatchInPlace(
+                chatOpen = true,
+                contactStillExpected = false,
+                incomingAnchorUnchanged = true,
+                completedAttempts = 1,
             ),
         )
     }
@@ -113,6 +204,160 @@ class ReplyPipelinePolicyTest {
     }
 
     @Test
+    fun generatedRepliesMustBeOneToFiveActionLabelledShortMessages() {
+        assertEquals(
+            listOf(
+                ReplyBubble(ReplyMessageAction.REACT, "哈哈这个我没想到😂"),
+                ReplyBubble(ReplyMessageAction.ASK, "你一直都喜欢这个吗"),
+            ),
+            ReplyPipelinePolicy.parseReplyBubbles(
+                """{"messages":[{"action":"react","text":"哈哈这个我没想到😂"},{"action":"ask","text":"你一直都喜欢这个吗"}]}""",
+            ),
+        )
+        assertEquals(
+            listOf(ReplyBubble(ReplyMessageAction.REACT, "嗯嗯")),
+            ReplyPipelinePolicy.parseReplyBubbles("""{"messages":[{"action":"react","text":"嗯嗯"}]}"""),
+        )
+        assertNull(ReplyPipelinePolicy.parseReplyBubbles("""{"text":"这是一整段回复"}"""))
+        assertNull(ReplyPipelinePolicy.parseReplyBubbles("""{"messages":[]}"""))
+        assertNull(ReplyPipelinePolicy.parseReplyBubbles("""{"messages":["只有文本，没有动作标签"]}"""))
+        assertNull(
+            ReplyPipelinePolicy.parseReplyBubbles(
+                """{"messages":[{"action":"react","text":"一"},{"action":"answer","text":"二"},{"action":"share","text":"三"},{"action":"banter","text":"四"},{"action":"ask","text":"五"},{"action":"close","text":"六"}]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReplyBubbles(
+                """{"messages":[{"action":"unknown","text":"无效动作"}]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReplyBubbles(
+                """{"messages":[{"action":"answer","text":"超长句子超长句子超长句子超长句子超长句子"}]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReplyBubbles(
+                """{"messages":[{"action":"react","text":"重复句子"},{"action":"share","text":"重复句子"}]}""",
+            ),
+        )
+    }
+
+    @Test
+    fun exactlyTwelveUnicodeCodePointsAreAllowedIncludingEmoji() {
+        assertEquals(
+            listOf(ReplyBubble(ReplyMessageAction.ANSWER, "12345678901😂")),
+            ReplyPipelinePolicy.parseReplyBubbles(
+                """{"messages":[{"action":"answer","text":"12345678901😂"}]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReplyBubbles(
+                """{"messages":[{"action":"answer","text":"123456789012😂"}]}""",
+            ),
+        )
+    }
+
+    @Test
+    fun semanticActionValidationKeepsQuestionAndCloseAtTheEnd() {
+        assertNull(
+            ReplyPipelinePolicy.replyBubblesValidationError(
+                listOf(
+                    ReplyBubble(ReplyMessageAction.REACT, "这也太巧了"),
+                    ReplyBubble(ReplyMessageAction.ASK, "你们常去吗"),
+                ),
+            ),
+        )
+        assertTrue(
+            ReplyPipelinePolicy.replyBubblesValidationError(
+                listOf(
+                    ReplyBubble(ReplyMessageAction.ASK, "你们常去吗"),
+                    ReplyBubble(ReplyMessageAction.SHARE, "我也想去"),
+                ),
+            )!!.contains("最后"),
+        )
+        assertTrue(
+            ReplyPipelinePolicy.replyBubblesValidationError(
+                listOf(
+                    ReplyBubble(ReplyMessageAction.CLOSE, "那先这样"),
+                    ReplyBubble(ReplyMessageAction.REACT, "哈哈"),
+                ),
+            )!!.contains("最后"),
+        )
+        assertTrue(
+            ReplyPipelinePolicy.replyBubblesValidationError(
+                listOf(
+                    ReplyBubble(ReplyMessageAction.ASK, "去哪呀"),
+                    ReplyBubble(ReplyMessageAction.ASK, "和谁去的"),
+                ),
+            )!!.contains("一个"),
+        )
+    }
+
+    @Test
+    fun replyMessageValidatorCountsUnicodeCodePointsAndRejectsMultilineBubbles() {
+        assertEquals(null, ReplyPipelinePolicy.replyMessagesValidationError(listOf("刚看到😂")))
+        assertTrue(
+            ReplyPipelinePolicy.replyMessagesValidationError(
+                listOf("1234567890123"),
+            )!!.contains("超过"),
+        )
+        assertTrue(
+            ReplyPipelinePolicy.replyMessagesValidationError(
+                listOf("第一行\n第二行"),
+            )!!.contains("一个气泡"),
+        )
+    }
+
+    @Test
+    fun chatBubbleInstructionsModelConversationMovesBeforeChoosingBubbleCount() {
+        val writer = ReplyPipelinePolicy.replyOutputInstructions()
+        val reviewer = ReplyPipelinePolicy.reviewInstructions()
+
+        assertTrue(writer.contains("先理解对方这轮真正说了什么"))
+        assertTrue(writer.contains("最后才决定发几个气泡"))
+        assertTrue(writer.contains("彼此独立"))
+        assertTrue(writer.contains("每个 messages 元素必须同时包含 action 和 text"))
+        assertTrue(writer.contains("一个简单反应、直接答案或收尾通常只发 1 条"))
+        assertTrue(writer.contains("不要求每轮都提问"))
+        assertTrue(reviewer.contains("每个气泡是否各自承担清楚且不同的表达动作"))
+        assertTrue(reviewer.contains("同义重复"))
+        assertTrue(reviewer.contains("不为凑数补话"))
+    }
+
+    @Test
+    fun writerReviewerAndRepairHintShareTheSameHardCharacterLimit() {
+        val expected = "每条最多 " + ReplyPipelinePolicy.MAX_MESSAGE_CODE_POINTS + " 个 Unicode 字符"
+        assertTrue(ReplyPipelinePolicy.replyOutputInstructions().contains(expected))
+        assertTrue(ReplyPipelinePolicy.reviewInstructions().contains(expected))
+        assertTrue(ReplyPipelinePolicy.replyOutputCorrection().contains(expected))
+    }
+
+    @Test
+    fun reviewerRewritesStructuredActionLabelledBubbles() {
+        val rewrite = ReplyPipelinePolicy.parseReview(
+            """{"decision":"rewrite","issues":["MERGE_BUBBLES"],"final_bubbles":[{"action":"react","text":"这点确实挺有意思"},{"action":"ask","text":"你平时也会吗😂"}]}""",
+        )
+        assertEquals(
+            listOf(
+                ReplyBubble(ReplyMessageAction.REACT, "这点确实挺有意思"),
+                ReplyBubble(ReplyMessageAction.ASK, "你平时也会吗😂"),
+            ),
+            rewrite?.finalBubbles,
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReview(
+                """{"decision":"rewrite","issues":["TOO_LONG"],"final_bubbles":[{"action":"answer","text":"超长句子超长句子超长句子超长句子超长句子"}]}""",
+            ),
+        )
+        assertNull(
+            ReplyPipelinePolicy.parseReview(
+                """{"decision":"rewrite","final_bubbles":[{"action":"bad","text":"无效动作"}]}""",
+            ),
+        )
+    }
+
+    @Test
     fun reviewerDoesNotAutomaticallyEraseTimeFrameOrPushPullStrategies() {
         val instructions = ReplyPipelinePolicy.reviewInstructions()
         assertTrue(instructions.contains("假性时间框架与 Push-Pull 是允许选择的策略"))
@@ -143,14 +388,18 @@ class ReplyPipelinePolicyTest {
     fun reviewerParsesPassRewriteAndSkip() {
         val pass = ReplyPipelinePolicy.parseReview("""{"decision":"pass","issues":[]}""")
         val rewrite = ReplyPipelinePolicy.parseReview(
-            """{"decision":"rewrite","issues":["TOO_FORMAL"],"final_reply":"互联网行业，平时做研发比较多哈哈"}""",
+            """{"decision":"rewrite","issues":["TOO_FORMAL"],"final_bubbles":[{"action":"answer","text":"互联网行业"},{"action":"share","text":"平时做研发比较多哈哈"}]}""",
         )
         val skip = ReplyPipelinePolicy.parseReview("""{"decision":"skip","issues":["EXPLICIT_STOP"]}""")
         assertEquals(ReplyReviewDecision.PASS, pass?.decision)
         assertEquals(ReplyReviewDecision.REWRITE, rewrite?.decision)
-        assertEquals("互联网行业，平时做研发比较多哈哈", rewrite?.finalReply)
+        assertEquals(listOf("互联网行业", "平时做研发比较多哈哈"), rewrite?.finalMessages)
+        assertEquals(
+            listOf(ReplyMessageAction.ANSWER, ReplyMessageAction.SHARE),
+            rewrite?.finalBubbles?.map { it.action },
+        )
         assertEquals(ReplyReviewDecision.SKIP, skip?.decision)
-        assertNull(ReplyPipelinePolicy.parseReview("""{"decision":"rewrite","final_reply":""}"""))
+        assertNull(ReplyPipelinePolicy.parseReview("""{"decision":"rewrite","final_bubbles":[]}"""))
         assertTrue(ReplyPipelinePolicy.parseReview("bad response") == null)
     }
 }

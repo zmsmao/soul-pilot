@@ -19,7 +19,6 @@ internal enum class PrivateChatTaskResult {
     COMPLETED_SENT,
     COMPLETED_NO_REPLY,
     RETRY,
-    VERIFY_SEND,
 }
 
 /** Owns ordinary private-chat entry, reservation and reply processing. */
@@ -66,6 +65,18 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
         if (activeReplyName == name) activeReplyName = null
     }
 
+    /** The shared sender owns durable confirmation and its one permitted retry. */
+    private fun sendBatchWithRetry(
+        name: String,
+        messages: List<String>,
+        eventAnchor: String,
+        stillExpected: () -> Boolean,
+    ): Boolean {
+        if (!host.isRunning || !host.isOnChat() || !stillExpected()) return false
+        if (host.currentIncomingMessageKeys(name).joinToString(",") != eventAnchor) return false
+        return host.send(messages, expectedContact = name, expectedEventAnchor = eventAnchor)
+    }
+
     private fun openConversationForReply(name: String, contactKey: String): Boolean {
         val contactId = DiagnosticIdentity.contactId(host.context, name)
         repeat(2) { attempt ->
@@ -104,13 +115,12 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             return PrivateChatTaskResult.RETRY
         }
         host.markPrivateContactOpened(contactKey, name)
-        if (host.hasUncertainSendAttempts(name)) {
-            host.setNextStep("$name 存在发送结果待确认，暂停自动重发")
-            host.gotoChatList()
-            return PrivateChatTaskResult.VERIFY_SEND
-        }
-
-        replyCycle@ while (host.isRunning && host.isOnChat()) {
+        var processingCycles = 0
+        replyCycle@ while (
+            host.isRunning && host.isOnChat() &&
+                processingCycles < ReplyPipelinePolicy.MAX_CONVERSATION_PROCESSING_CYCLES
+        ) {
+            processingCycles++
             val thread = host.waitForStableThread(name)
             if (!host.isRunning || !host.isOnChat() || !host.isExpectedContact(name, contactKey)) {
                 host.gotoChatList()
@@ -123,6 +133,43 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 return PrivateChatTaskResult.RETRY
             }
 
+            // Resume a persisted short-message batch before checking the unanswered tail.
+            // A partial batch can make the latest visible row our own outgoing bubble.
+            val pendingBatch = host.pendingReplyBatch(name)
+            if (pendingBatch != null) {
+                val currentAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
+                if (pendingBatch.eventAnchor == currentAnchor) {
+                    val batchMessages = pendingBatch.messages.toList()
+                    val batchText = batchMessages.joinToString("\n")
+                    val resumed = sendBatchWithRetry(name, batchMessages, pendingBatch.eventAnchor) {
+                        host.isExpectedContact(name, contactKey)
+                    }
+                    if (resumed) {
+                        val latestIncoming = thread.lastOrNull { it.first == "in" }?.second.orEmpty()
+                        host.recordAutomatedInteraction(name, emptyList(), pendingBatch.messages)
+                        host.recordHistory(name, latestIncoming, batchText)
+                        RuntimeLog.record(host.context, "contact reply batch resumed; contactId=$contactId; parts=${pendingBatch.messages.size}")
+                        host.gotoChatList()
+                        return PrivateChatTaskResult.COMPLETED_SENT
+                    }
+                    if (host.pendingIncomingVoiceBubbles().isNotEmpty() ||
+                        host.currentIncomingMessageKeys(name).joinToString(",") != pendingBatch.eventAnchor
+                    ) {
+                        host.cancelPendingReplyBatch(name, pendingBatch.eventAnchor)
+                        RuntimeLog.record(host.context, "reply batch cancelled; reason=incoming_changed")
+                        continue@replyCycle
+                    }
+                    RuntimeLog.record(
+                        host.context,
+                        "contact reply batch resume failed after bounded retry; contactId=$contactId",
+                    )
+                    host.gotoChatList()
+                    return PrivateChatTaskResult.RETRY
+                } else {
+                    host.cancelPendingReplyBatch(name, pendingBatch.eventAnchor)
+                    RuntimeLog.record(host.context, "reply batch cancelled; reason=stale_event_anchor")
+                }
+            }
             val lastOutgoingIndex = thread.indexOfLast { it.first == "out" }
             val focusIncoming = thread.drop(lastOutgoingIndex + 1)
                 .filter { it.first == "in" }
@@ -145,7 +192,12 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
 
             // This anchor is used only by the existing send idempotency guard; it is not queued.
             val eventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
-            val generationResult = host.generateValidatedChatReply(name, thread, focusIncoming)
+            val maxMessages = ReplyPipelinePolicy.maxMessagesForContact(
+                host.hasConversationHistory(name) || thread.any { it.first == "out" },
+            )
+            val generationResult = host.generateValidatedChatReply(
+                name, thread, focusIncoming, maxMessages = maxMessages,
+            )
             when (generationResult) {
                 is ChatReplyGenerationResult.NoReplyRequired -> {
                     if (host.pendingIncomingVoiceBubbles().isNotEmpty() ||
@@ -176,16 +228,22 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                     return PrivateChatTaskResult.RETRY
                 }
                 is ChatReplyGenerationResult.ReadyToSend -> {
+                    val messages = generationResult.messages
                     val reply = generationResult.text
-                    if (reply.isBlank()) {
+                    if (generationResult.bubbles.isEmpty() || reply.isBlank() ||
+                        ReplyPipelinePolicy.replyBubblesValidationError(generationResult.bubbles) != null
+                    ) {
                         host.gotoChatList()
                         return PrivateChatTaskResult.RETRY
                     }
 
-                    val normalized = host.normalizeReply(reply)
-                    val repeated = thread.filter { it.first == "out" }
+                    val outgoingNormalized = thread.filter { it.first == "out" }
                         .map { host.normalizeReply(it.second) }
-                        .any { it.isNotEmpty() && it == normalized }
+                        .filter(String::isNotEmpty)
+                    val repeated = messages.all { message ->
+                        val normalized = host.normalizeReply(message)
+                        normalized.isNotEmpty() && normalized in outgoingNormalized
+                    }
                     if (repeated) {
                         RuntimeLog.record(host.context, "contact task completed without reply; reason=duplicate_output")
                         host.setNextStep("回复内容与历史重复，本轮不再发送")
@@ -206,10 +264,21 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                         return PrivateChatTaskResult.RETRY
                     }
 
-                    val sent = host.send(reply, expectedContact = name, expectedEventAnchor = eventAnchor)
+                    RuntimeLog.record(
+                        host.context,
+                        "contact reply dispatch; contactId=$contactId; bubbles=${generationResult.bubbles.size}; " +
+                            "actions=${generationResult.bubbles.joinToString(",") { it.action.wireValue }}; " +
+                            "codePoints=${messages.joinToString(",") { it.codePointCount(0, it.length).toString() }}",
+                    )
+                    val sent = sendBatchWithRetry(name, messages, eventAnchor) {
+                        host.isExpectedContact(name, contactKey)
+                    }
                     if (sent) {
-                        RuntimeLog.record(host.context, "contact reply confirmed; contactId=$contactId")
-                        host.recordAutomatedInteraction(name, focusIncoming, reply)
+                        RuntimeLog.record(
+                            host.context,
+                            "contact reply confirmed; contactId=$contactId; bubbles=${messages.size}",
+                        )
+                        host.recordAutomatedInteraction(name, focusIncoming, messages)
                         host.recordHistory(name, focusIncoming.last(), reply)
                         host.gotoChatList()
                         return PrivateChatTaskResult.COMPLETED_SENT
@@ -223,27 +292,42 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                         continue@replyCycle
                     }
 
-                    val result = if (host.hasUncertainSendAttempts(name)) {
-                        PrivateChatTaskResult.VERIFY_SEND
-                    } else {
-                        PrivateChatTaskResult.RETRY
-                    }
-                    host.setNextStep(
-                        if (result == PrivateChatTaskResult.VERIFY_SEND) "$name 发送结果不明确，等待确认"
-                        else "$name 发送操作失败，保留任务重试",
+                    val uncertain = host.hasUncertainSendAttempts(name)
+                    RuntimeLog.record(
+                        host.context,
+                        "contact reply batch incomplete after bounded retry; contactId=$contactId; " +
+                            "generatedBubbles=${messages.size}; uncertain=$uncertain; result=RETRY",
                     )
+                    host.setNextStep("$name 发送重试已结束，返回队列自动处理")
                     host.gotoChatList()
-                    return result
+                    return PrivateChatTaskResult.RETRY
                 }
             }
+        }
+        RuntimeLog.record(
+            host.context,
+            "contact task stopped; reason=conversation_reprocess_limit_reached; contactId=$contactId",
+        )
+        if (host.isOnChat()) {
+            host.setNextStep("$name 本轮上下文重处理次数已达上限，返回列表等待队列调度")
+            host.gotoChatList()
         }
         return PrivateChatTaskResult.RETRY
     }
 
     /** Continue in place: messages received in an open chat may no longer have a list badge. */
-    fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean {
+    fun replyToCurrentConversation(
+        name: String,
+        seen: ConversationSeenTracker,
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+    ): Boolean {
         if (!host.isRunning || !host.isOnChat() || !host.isExpectedConversation(name)) return false
-        replyCycle@ while (host.isRunning && host.isOnChat()) {
+        var processingCycles = 0
+        replyCycle@ while (
+            host.isRunning && host.isOnChat() &&
+                processingCycles < ReplyPipelinePolicy.MAX_CONVERSATION_PROCESSING_CYCLES
+        ) {
+            processingCycles++
             // 等对方连续一段时间不再发新消息，并先完成所有可见语音的转写。
             val thread = host.waitForStableThread(name)
             if (!host.isRunning || !host.isOnChat() || !host.isExpectedConversation(name)) return false
@@ -280,7 +364,10 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
             }
             val eventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
 
-            val generationResult = host.generateValidatedChatReply(name, thread, new)
+            val generationResult = host.generateValidatedChatReply(
+                name, thread, new, maxMessages = maxMessages,
+            )
+            val generatedMessages = (generationResult as? ChatReplyGenerationResult.ReadyToSend)?.messages
             val reply = when (generationResult) {
                 is ChatReplyGenerationResult.ReadyToSend -> generationResult.text
                 is ChatReplyGenerationResult.NoReplyRequired -> {
@@ -327,10 +414,14 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 return false
             }
             run {
-                val normalized = host.normalizeReply(reply)
-                val repeated = thread.filter { it.first == "out" }
+                val outgoingNormalized = thread.filter { it.first == "out" }
                     .map { host.normalizeReply(it.second) }
-                    .any { it.isNotEmpty() && it == normalized }
+                    .filter(String::isNotEmpty)
+                val repeated = generatedMessages.orEmpty().isNotEmpty() &&
+                    generatedMessages.orEmpty().all { message ->
+                        val normalized = host.normalizeReply(message)
+                        normalized.isNotEmpty() && normalized in outgoingNormalized
+                    }
                 if (repeated) {
                     seen.markSuppressedEvents(host.memoryThreadId(name), newEvents)
                     RuntimeLog.record(host.context, "conversation reply aborted; reason=duplicate_output")
@@ -358,15 +449,13 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 return false
             }
 
-            val sent = host.send(
-                reply,
-                expectedContact = name,
-                expectedEventAnchor = eventAnchor,
-            )
+            val sent = sendBatchWithRetry(name, generatedMessages.orEmpty(), eventAnchor) {
+                host.isExpectedConversation(name)
+            }
             if (sent) {
                 RuntimeLog.record(host.context, "conversation reply confirmed; unseenMessages=${new.size}")
                 seen.markSeenEvents(host.memoryThreadId(name), newEvents)
-                host.recordAutomatedInteraction(name, new, reply)
+                host.recordAutomatedInteraction(name, new, generatedMessages.orEmpty())
                 host.recordHistory(name, incoming.last().second, reply)
                 host.gotoChatList()
                 return true
@@ -378,14 +467,27 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                     host.setNextStep("发送前收到新消息，使用最新上下文重新准备回复", ConversationTiming.MESSAGE_SETTLE_MS)
                     continue@replyCycle
                 }
-                seen.markUncertainEvents(host.memoryThreadId(name), newEvents, "send_not_confirmed")
-                RuntimeLog.record(host.context, "conversation reply send failed; chatStillVisible=true")
-                host.setNextStep("回复未完成，保留当前会话")
+                seen.retryEvents(host.memoryThreadId(name), newEvents, "send_not_confirmed_after_one_retry")
+                RuntimeLog.record(host.context, "conversation reply send failed after one retry; chatStillVisible=true")
+                host.setNextStep("回复发送失败，返回列表交由联系人队列处理")
+                host.gotoChatList()
             } else if (!host.isRunning || !host.isOnChat()) {
                 seen.retryEvents(host.memoryThreadId(name), newEvents, "chat_closed_before_send")
             }
             return false
         }
+        RuntimeLog.record(
+            host.context,
+            "conversation reply stopped; reason=reprocess_limit_reached; contactId=${DiagnosticIdentity.contactId(host.context, name)}",
+        )
+        if (host.isRunning && host.isOnChat()) {
+            host.setNextStep("本轮上下文重处理次数已达上限，返回会话列表")
+            host.gotoChatList()
+        }
         return false
+    }
+
+    private companion object {
+        const val BATCH_SEND_RETRY_DELAY_MS = 1_500L
     }
 }

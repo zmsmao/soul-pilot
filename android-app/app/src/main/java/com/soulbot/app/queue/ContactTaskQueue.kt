@@ -7,11 +7,11 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.soulbot.app.conversation.ConversationRowPolicy
 
 internal enum class ContactTaskState {
-    PENDING, PROCESSING, RETRY_WAIT, VERIFY_SEND, DONE
+    PENDING, PROCESSING, RETRY_WAIT, DONE
 }
 
 internal enum class ContactTaskOutcome {
-    SENT, NO_REPLY, MANUAL
+    SENT, NO_REPLY, MANUAL, FAILED
 }
 
 internal data class ContactTask(
@@ -81,6 +81,7 @@ internal class ContactTaskQueue(context: Context) :
                 state TEXT NOT NULL,
                 outcome TEXT NOT NULL DEFAULT '',
                 attempt_count INTEGER NOT NULL DEFAULT 0,
+                requeue_count INTEGER NOT NULL DEFAULT 0,
                 next_attempt_at INTEGER NOT NULL DEFAULT 0,
                 lease_until INTEGER NOT NULL DEFAULT 0,
                 unread_cleared INTEGER NOT NULL DEFAULT 0,
@@ -93,7 +94,25 @@ internal class ContactTaskQueue(context: Context) :
         db.execSQL("CREATE TABLE queue_meta (meta_key TEXT PRIMARY KEY, meta_value TEXT NOT NULL)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE contact_tasks ADD COLUMN requeue_count INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 3) {
+            db.update(
+                "contact_tasks",
+                ContentValues().apply {
+                    put("state", ContactTaskState.RETRY_WAIT.name)
+                    put("next_attempt_at", 0L)
+                    put("lease_until", 0L)
+                    put("last_error", "auto_recovered_from_send_verification")
+                    put("updated_at", System.currentTimeMillis())
+                },
+                "state='VERIFY_SEND'",
+                null,
+            )
+        }
+    }
 
     /** Migrate only contacts with an outstanding ordinary-chat event; message text is never copied. */
     @Synchronized
@@ -152,7 +171,7 @@ internal class ContactTaskQueue(context: Context) :
                             val hasActionableEvents = cursor.getInt(5) != 0
                             val hasSuppressedEvents = cursor.getInt(6) != 0
                             val state = when {
-                                isUncertain -> ContactTaskState.VERIFY_SEND
+                                isUncertain -> ContactTaskState.PENDING
                                 hasActionableEvents -> ContactTaskState.PENDING
                                 hasSuppressedEvents -> ContactTaskState.DONE
                                 else -> ContactTaskState.PENDING
@@ -251,6 +270,7 @@ internal class ContactTaskQueue(context: Context) :
                             put("state", ContactTaskState.PENDING.name)
                             put("outcome", "")
                             put("attempt_count", 0)
+                            put("requeue_count", 0)
                             put("next_attempt_at", 0L)
                             put("lease_until", 0L)
                             put("unread_cleared", 0)
@@ -319,7 +339,7 @@ internal class ContactTaskQueue(context: Context) :
         )
     }
 
-    /** The oldest active contact blocks later contacts, including while it waits or needs send verification. */
+    /** The oldest active contact blocks later contacts, including during its bounded retry delay. */
     @Synchronized
     fun peekHead(): ContactTask? {
         val db = readableDatabase
@@ -327,7 +347,7 @@ internal class ContactTaskQueue(context: Context) :
             """SELECT contact_key, display_name, memory_thread_id, queue_order, state, outcome, attempt_count,
                       next_attempt_at, lease_until, unread_cleared, last_error, created_at, updated_at
                FROM contact_tasks
-               WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT','VERIFY_SEND')
+               WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT')
                ORDER BY queue_order ASC LIMIT 1""".trimIndent(),
             null,
         ).use { if (it.moveToFirst()) it.toTask() else null }
@@ -344,7 +364,7 @@ internal class ContactTaskQueue(context: Context) :
             val head = db.rawQuery(
                 """SELECT contact_key, state, next_attempt_at
                    FROM contact_tasks
-                   WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT','VERIFY_SEND')
+                   WHERE state IN ('PENDING','PROCESSING','RETRY_WAIT')
                    ORDER BY queue_order ASC LIMIT 1""".trimIndent(),
                 null,
             ).use { cursor ->
@@ -403,43 +423,66 @@ internal class ContactTaskQueue(context: Context) :
         )
     }
 
+    /** A failed contact may re-enter the automatic FIFO exactly once. */
     @Synchronized
-    fun retry(contactKey: String, reason: String) {
-        if (contactKey.isBlank()) return
+    fun retry(contactKey: String, reason: String): Boolean {
+        if (contactKey.isBlank()) return false
         val db = writableDatabase
-        val attempts = db.rawQuery(
-            "SELECT attempt_count FROM contact_tasks WHERE contact_key=? LIMIT 1",
-            arrayOf(contactKey),
-        ).use { if (it.moveToFirst()) it.getInt(0) else 1 }
-        val delay = ContactTaskPolicy.retryDelay(attempts)
-        db.update(
-            "contact_tasks",
-            ContentValues().apply {
-                put("state", ContactTaskState.RETRY_WAIT.name)
-                put("next_attempt_at", System.currentTimeMillis() + delay)
+        val now = System.currentTimeMillis()
+        var requeued = false
+        db.beginTransaction()
+        try {
+            var attempts = 0
+            var requeues = 0
+            var currentState = ""
+            db.rawQuery(
+                "SELECT attempt_count, requeue_count, state FROM contact_tasks WHERE contact_key=? LIMIT 1",
+                arrayOf(contactKey),
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    db.setTransactionSuccessful()
+                    return false
+                }
+                attempts = cursor.getInt(0)
+                requeues = cursor.getInt(1)
+                currentState = cursor.getString(2)
+            }
+            if (currentState !in setOf("PROCESSING", "PENDING", "RETRY_WAIT")) {
+                db.setTransactionSuccessful()
+                return false
+            }
+            val nextRequeueCount = requeues + 1
+            val autoRetryAllowed = ContactTaskPolicy.shouldAutoRequeue(requeues)
+            val values = ContentValues().apply {
+                put("requeue_count", nextRequeueCount)
                 put("lease_until", 0L)
-                put("last_error", reason.take(240))
-                put("updated_at", System.currentTimeMillis())
-            },
-            "contact_key=? AND state IN ('PROCESSING','PENDING','RETRY_WAIT')",
-            arrayOf(contactKey),
-        )
-    }
-
-    @Synchronized
-    fun markSendUncertain(contactKey: String, reason: String) {
-        if (contactKey.isBlank()) return
-        writableDatabase.update(
-            "contact_tasks",
-            ContentValues().apply {
-                put("state", ContactTaskState.VERIFY_SEND.name)
-                put("lease_until", 0L)
-                put("last_error", reason.take(240))
-                put("updated_at", System.currentTimeMillis())
-            },
-            "contact_key=? AND state IN ('PROCESSING','RETRY_WAIT','PENDING')",
-            arrayOf(contactKey),
-        )
+                put("updated_at", now)
+                if (autoRetryAllowed) {
+                    put("state", ContactTaskState.RETRY_WAIT.name)
+                    put("next_attempt_at", now + ContactTaskPolicy.retryDelay(attempts))
+                    put("last_error", reason.take(240))
+                } else {
+                    put("state", ContactTaskState.DONE.name)
+                    put("outcome", ContactTaskOutcome.FAILED.name)
+                    put("next_attempt_at", 0L)
+                    // A failed, still-unread item must not immediately enqueue itself again
+                    // when the list is revisited. A confirmed unread-clear releases the guard.
+                    put("unread_cleared", 0)
+                    put("last_error", "auto_requeue_limit_reached: $reason".take(240))
+                }
+            }
+            db.update(
+                "contact_tasks",
+                values,
+                "contact_key=? AND state IN ('PROCESSING','PENDING','RETRY_WAIT')",
+                arrayOf(contactKey),
+            )
+            requeued = autoRetryAllowed
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return requeued
     }
 
     @Synchronized
@@ -459,6 +502,7 @@ internal class ContactTaskQueue(context: Context) :
             "contact_tasks",
             ContentValues().apply {
                 put("state", ContactTaskState.PENDING.name)
+                put("requeue_count", 0)
                 put("next_attempt_at", 0L)
                 put("lease_until", 0L)
                 put("last_error", "manual_retry_from_dashboard")
@@ -469,20 +513,24 @@ internal class ContactTaskQueue(context: Context) :
         )
     }
 
+    /** Explicitly start a fresh manual processing cycle after automatic retries are exhausted. */
     @Synchronized
-    fun retryAfterSendConfirmedNotSent(contactKey: String) {
+    fun retryFailedNow(contactKey: String) {
         if (contactKey.isBlank()) return
         writableDatabase.update(
             "contact_tasks",
             ContentValues().apply {
                 put("state", ContactTaskState.PENDING.name)
                 put("outcome", "")
+                put("attempt_count", 0)
+                put("requeue_count", 0)
                 put("next_attempt_at", 0L)
                 put("lease_until", 0L)
-                put("last_error", "user_confirmed_not_sent")
+                put("last_error", "manual_retry_after_auto_limit")
+                put("unread_cleared", 0)
                 put("updated_at", System.currentTimeMillis())
             },
-            "contact_key=? AND state='VERIFY_SEND'",
+            "contact_key=? AND state='DONE' AND outcome='FAILED'",
             arrayOf(contactKey),
         )
     }
@@ -499,7 +547,7 @@ internal class ContactTaskQueue(context: Context) :
                 put("last_error", "")
                 put("updated_at", System.currentTimeMillis())
             },
-            "contact_key=? AND state IN ('PENDING','PROCESSING','RETRY_WAIT','VERIFY_SEND')",
+            "contact_key=? AND state IN ('PENDING','PROCESSING','RETRY_WAIT')",
             arrayOf(contactKey),
         )
     }
@@ -516,7 +564,7 @@ internal class ContactTaskQueue(context: Context) :
     @Synchronized
     fun summaries(filter: InboxFilter, search: String = "", limit: Int = 100): List<ContactTaskSummary> {
         val states = when (filter) {
-            InboxFilter.OPEN -> listOf("PENDING", "PROCESSING", "RETRY_WAIT", "VERIFY_SEND")
+            InboxFilter.OPEN -> listOf("PENDING", "PROCESSING", "RETRY_WAIT")
             InboxFilter.SNOOZED -> emptyList()
             InboxFilter.DONE -> listOf("DONE")
         }
@@ -562,7 +610,7 @@ internal class ContactTaskQueue(context: Context) :
             ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
         }
         return mapOf(
-            InboxFilter.OPEN to count(listOf("PENDING", "PROCESSING", "RETRY_WAIT", "VERIFY_SEND")),
+            InboxFilter.OPEN to count(listOf("PENDING", "PROCESSING", "RETRY_WAIT")),
             InboxFilter.SNOOZED to 0,
             InboxFilter.DONE to count(listOf("DONE")),
         )
@@ -570,11 +618,26 @@ internal class ContactTaskQueue(context: Context) :
 
     @Synchronized
     fun recoverProcessingAtWorkerStart() {
+        val now = System.currentTimeMillis()
         writableDatabase.execSQL(
             """UPDATE contact_tasks
-               SET state='PENDING', lease_until=0, last_error='worker_restarted', updated_at=?
+               SET state=CASE WHEN requeue_count < ? THEN 'PENDING' ELSE 'DONE' END,
+                   outcome=CASE WHEN requeue_count < ? THEN outcome ELSE 'FAILED' END,
+                   requeue_count=requeue_count+1,
+                   next_attempt_at=0, lease_until=0,
+                   unread_cleared=CASE WHEN requeue_count < ? THEN unread_cleared ELSE 0 END,
+                   last_error=CASE WHEN requeue_count < ?
+                       THEN 'worker_restarted'
+                       ELSE 'auto_requeue_limit_reached: worker_restarted' END,
+                   updated_at=?
                WHERE state='PROCESSING'""".trimIndent(),
-            arrayOf(System.currentTimeMillis()),
+            arrayOf(
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                now,
+            ),
         )
     }
 
@@ -583,10 +646,27 @@ internal class ContactTaskQueue(context: Context) :
         val now = System.currentTimeMillis()
         writableDatabase.execSQL(
             """UPDATE contact_tasks
-               SET state='RETRY_WAIT', next_attempt_at=?, lease_until=0,
-                   last_error='processing_lease_expired', updated_at=?
+               SET state=CASE WHEN requeue_count < ? THEN 'RETRY_WAIT' ELSE 'DONE' END,
+                   outcome=CASE WHEN requeue_count < ? THEN outcome ELSE 'FAILED' END,
+                   requeue_count=requeue_count+1,
+                   next_attempt_at=CASE WHEN requeue_count < ? THEN ? ELSE 0 END,
+                   lease_until=0,
+                   unread_cleared=CASE WHEN requeue_count < ? THEN unread_cleared ELSE 0 END,
+                   last_error=CASE WHEN requeue_count < ?
+                       THEN 'processing_lease_expired'
+                       ELSE 'auto_requeue_limit_reached: processing_lease_expired' END,
+                   updated_at=?
                WHERE state='PROCESSING' AND lease_until<=?""".trimIndent(),
-            arrayOf(now + 3_000L, now, now),
+            arrayOf(
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                now + 3_000L,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES,
+                now,
+                now,
+            ),
         )
     }
 
@@ -621,13 +701,18 @@ internal class ContactTaskQueue(context: Context) :
 
     companion object {
         private const val DB_NAME = "contact_task_queue.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 3
         private const val LEGACY_DB_NAME = "message_delivery_queue.db"
         private const val DEFAULT_LEASE_MS = 30L * 60L * 1000L
     }
 }
 
 internal object ContactTaskPolicy {
+    const val MAX_AUTOMATIC_REQUEUES = 1
+
+    fun shouldAutoRequeue(currentRequeueCount: Int): Boolean =
+        currentRequeueCount.coerceAtLeast(0) < MAX_AUTOMATIC_REQUEUES
+
     fun shouldEnqueueAgain(state: ContactTaskState, unreadCleared: Boolean): Boolean =
         state == ContactTaskState.DONE && unreadCleared
 

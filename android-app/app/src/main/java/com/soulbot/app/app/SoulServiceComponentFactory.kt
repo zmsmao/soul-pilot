@@ -30,6 +30,8 @@ internal class SoulServiceComponentFactory(private val service: SoulBotService) 
             override fun isOnChat(): Boolean = service.isOnChat()
             override fun splitReply(text: String): List<String> = service.splitReply(text)
             override fun hasPendingQiyu(): Boolean = service.hasPendingQiyu()
+            override fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo> =
+                service.pendingIncomingVoiceBubbles()
             override fun currentScreen(): SoulScreen = service.currentScreen()
             override fun memoryThreadId(contactName: String): String = service.memoryThreadId(contactName)
             override fun currentIncomingMessageKeys(contactName: String): List<String> =

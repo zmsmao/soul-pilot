@@ -49,6 +49,14 @@ class MessageQueuePolicyTest {
     }
 
     @Test
+    fun `a queued message can be automatically reprocessed only once`() {
+        assertEquals(1, MessageQueuePolicy.MAX_AUTOMATIC_RETRIES)
+        assertTrue(MessageQueuePolicy.mayRetry(0))
+        assertFalse(MessageQueuePolicy.mayRetry(1))
+        assertFalse(MessageQueuePolicy.mayRetry(2))
+    }
+
+    @Test
     fun `retry delay backs off and remains capped`() {
         assertEquals(3_000L, MessageQueuePolicy.retryDelay(1))
         assertEquals(10_000L, MessageQueuePolicy.retryDelay(2))

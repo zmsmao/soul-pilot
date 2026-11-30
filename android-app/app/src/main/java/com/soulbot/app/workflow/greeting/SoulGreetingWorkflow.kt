@@ -120,7 +120,9 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
             return false
         }
         val greetingEventKey = host.currentIncomingMessageKeys(name).joinToString(",")
-        val generationResult = host.generateValidatedChatReply(name, thread, new)
+        val generationResult = host.generateValidatedChatReply(name, thread, new, maxMessages = 1)
+        val generatedMessages = (generationResult as? ChatReplyGenerationResult.ReadyToSend)
+            ?.messages.orEmpty()
         val reply = when (generationResult) {
             is ChatReplyGenerationResult.ReadyToSend -> generationResult.text
             is ChatReplyGenerationResult.NoReplyRequired -> {
@@ -131,7 +133,7 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
                         host.context,
                         "greeting no-reply decision discarded; reason=incoming_changed_after_review",
                     )
-                    return host.replyToCurrentConversation(name, seen)
+                    return host.replyToCurrentConversation(name, seen, maxMessages = 1)
                 }
                 seen.markNoReplyRequiredEvents(
                     host.memoryThreadId(name),
@@ -154,7 +156,7 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
             if (host.isExpectedConversation(name) &&
                 host.currentIncomingMessageKeys(name).joinToString(",") != greetingEventKey
             ) {
-                return host.replyToCurrentConversation(name, seen)
+                return host.replyToCurrentConversation(name, seen, maxMessages = 1)
             }
             seen.retryEvents(host.memoryThreadId(name), newEvents, "generation_failed")
             host.setNextStep("招呼回复生成失败，返回列表避免卡住", 1200)
@@ -168,21 +170,21 @@ internal class SoulGreetingWorkflow(private val host: SoulGreetingHost) {
             return false
         }
         val sent = host.send(
-            reply,
+            generatedMessages,
             expectedContact = name,
             expectedEventAnchor = greetingEventKey,
         )
         if (sent) {
             seen.markSeenEvents(host.memoryThreadId(name), newEvents)
             greetDb.recordGreet(systemGreetingName, replyContext)
-            host.recordAutomatedInteraction(name, new, reply)
+            host.recordAutomatedInteraction(name, new, generatedMessages)
             host.recordHistory(name, replyContext, reply)
             host.setNextStep("已确认给 $name 发出消息，返回招呼列表", 800)
         } else if (host.isOnChat() && host.isExpectedConversation(name) &&
             host.currentIncomingMessageKeys(name).joinToString(",") != greetingEventKey
         ) {
             RuntimeLog.record(host.context, "greeting reply regenerated; reason=incoming_changed_before_send")
-            return host.replyToCurrentConversation(name, seen)
+            return host.replyToCurrentConversation(name, seen, maxMessages = 1)
         } else {
             seen.markUncertainEvents(host.memoryThreadId(name), newEvents, "send_not_confirmed")
             host.setNextStep("给 $name 的消息未发出，本轮不再重复进入", 1500)

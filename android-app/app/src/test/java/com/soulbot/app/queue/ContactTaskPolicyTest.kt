@@ -20,16 +20,23 @@ class ContactTaskPolicyTest {
         assertTrue(ContactTaskPolicy.canClaim(ContactTaskState.RETRY_WAIT, now, now))
         assertFalse(ContactTaskPolicy.canClaim(ContactTaskState.RETRY_WAIT, now + 1L, now))
         assertFalse(ContactTaskPolicy.canClaim(ContactTaskState.PROCESSING, 0L, now))
-        assertFalse(ContactTaskPolicy.canClaim(ContactTaskState.VERIFY_SEND, 0L, now))
         assertFalse(ContactTaskPolicy.canClaim(ContactTaskState.DONE, 0L, now))
     }
 
     @Test
-    fun `chat recovery requires matching identity and no send verification hold`() {
+    fun `chat recovery requires the same contact identity`() {
         assertTrue(ContactTaskPolicy.shouldResumeCurrentChat(ContactTaskState.PENDING, true))
         assertTrue(ContactTaskPolicy.shouldResumeCurrentChat(ContactTaskState.PROCESSING, true))
-        assertFalse(ContactTaskPolicy.shouldResumeCurrentChat(ContactTaskState.VERIFY_SEND, true))
+        assertTrue(ContactTaskPolicy.shouldResumeCurrentChat(ContactTaskState.RETRY_WAIT, true))
         assertFalse(ContactTaskPolicy.shouldResumeCurrentChat(ContactTaskState.PENDING, false))
+    }
+
+    @Test
+    fun `failed contacts may re-enter the automatic queue only once`() {
+        assertTrue(ContactTaskPolicy.shouldAutoRequeue(0))
+        assertFalse(ContactTaskPolicy.shouldAutoRequeue(1))
+        assertFalse(ContactTaskPolicy.shouldAutoRequeue(2))
+        assertEquals(1, ContactTaskPolicy.MAX_AUTOMATIC_REQUEUES)
     }
 
     @Test
@@ -43,11 +50,10 @@ class ContactTaskPolicyTest {
     }
 
     @Test
-    fun `only done is terminal and send verification remains blocking`() {
+    fun `only done is terminal`() {
         assertTrue(ContactTaskPolicy.isTerminal(ContactTaskState.DONE))
         assertFalse(ContactTaskPolicy.isTerminal(ContactTaskState.PENDING))
         assertFalse(ContactTaskPolicy.isTerminal(ContactTaskState.PROCESSING))
         assertFalse(ContactTaskPolicy.isTerminal(ContactTaskState.RETRY_WAIT))
-        assertFalse(ContactTaskPolicy.isTerminal(ContactTaskState.VERIFY_SEND))
     }
 }

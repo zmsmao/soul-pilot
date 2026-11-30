@@ -19,6 +19,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QiyuConversationPolicyTest {
+    @Test fun qiyuAutomaticReprocessingIsLimitedToOneAdditionalPass() {
+        assertEquals(1, QiyuConversationPolicy.MAX_AUTOMATIC_REPROCESSES)
+        assertTrue(QiyuConversationPolicy.shouldAutoReprocess(1))
+        assertEquals(false, QiyuConversationPolicy.shouldAutoReprocess(0))
+        assertEquals(false, QiyuConversationPolicy.shouldAutoReprocess(2))
+    }
+
     @Test fun genericHeaderNameSupportsChatWithoutLegacyTitleId() {
         assertEquals("小雨", QiyuConversationPolicy.conversationName(emptyList(), listOf("在线", "小雨", "Ta的星座：双子座")))
         assertEquals("旧标题昵称", QiyuConversationPolicy.conversationName(listOf("旧标题昵称"), listOf("备用昵称")))

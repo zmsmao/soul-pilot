@@ -90,6 +90,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         deadlineElapsedMs: Long,
         scene: ReplyScene,
         cancellation: ModelCallCancellation?,
+        maxMessages: Int,
     ): ModelRouteOutcome {
         val recent = HistoryContextProvider.recent(thread)
         val contextAnalysis = ConversationReplyContext.analyze(recent, focusIncoming)
@@ -186,6 +187,13 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             order = 800,
             required = true,
         )
+        fragments += ContextFragment(
+            id = "reply-output-contract",
+            content = "\n" + ReplyPipelinePolicy.replyOutputInstructions(maxMessages),
+            priority = 100,
+            order = 900,
+            required = true,
+        )
         fragments += ConversationStateContextProvider.fragments(
             host.memoryDatabase, threadId, scene,
         )
@@ -261,7 +269,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             "动态、签名或引力签原文：${context.content.take(1500)}\n" +
             "星座（弱背景，不推断性格）：${context.zodiac.take(100)}\n" +
             "系统匹配理由（不是对方的发言）：${context.matchReason.take(500)}\n" +
-            "资料到此结束。请写一句简短开场；不要求提问，也不要求把所有资料都用上。"
+            "资料到此结束。只选最值得回应的一个细节或话题，用一个动作组成一条简短消息；不要求提问，也不要求把所有资料都用上，不得拆成多个气泡。按系统要求输出结构化JSON。"
         val built = ConversationContextBuilder.build(
             baseSystemPrompt = baseSystemPrompt(),
             fragments = openingFragments,
@@ -286,7 +294,9 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         thread: List<Pair<String, String>>,
         focusIncoming: List<String>,
         scene: ReplyScene = ReplyScene.CHAT,
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
     ): ChatReplyGenerationResult? {
+        if (ReplyPipelinePolicy.messageCountValidationError(1, maxMessages) != null) return null
         host.activeGenerationCancellation?.cancel()
         val cancellation = ModelCallCancellation()
         host.activeGenerationCancellation = cancellation
@@ -317,7 +327,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             start()
         }
         return try {
-            generateValidatedChatReplyInternal(contactName, thread, focusIncoming, scene, cancellation)
+            generateValidatedChatReplyInternal(contactName, thread, focusIncoming, scene, cancellation, maxMessages)
         } catch (cancelled: java.util.concurrent.CancellationException) {
             if (!cancellation.isCancelled()) throw cancelled
             null
@@ -334,6 +344,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         focusIncoming: List<String>,
         scene: ReplyScene,
         cancellation: ModelCallCancellation,
+        maxMessages: Int,
     ): ChatReplyGenerationResult? {
         cancellation.throwIfCancelled()
         val startedAt = SystemClock.elapsedRealtime()
@@ -387,7 +398,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         val recentReplies = recentThread.filter { it.first == "out" }.takeLast(6).map { it.second }
         var correction = ""
         var writerOutcome: ModelRouteOutcome? = null
-        var candidate: String? = null
+        var candidate: List<ReplyBubble>? = null
 
         // At most one targeted repair; never repeat the same generation without feedback.
         for (attempt in 1..2) {
@@ -410,36 +421,49 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 ),
                 scene = scene,
                 cancellation = cancellation,
+                maxMessages = maxMessages,
             )
             if (!host.isRunning) throw StoppedException()
-            val current = writerOutcome.content?.let(ReplyNaturalness::sanitize)
-            if (current.isNullOrBlank()) {
+            val current = ReplyPipelinePolicy.parseReplyBubbles(writerOutcome.content)
+            if (current == null) {
+                val issue = if (writerOutcome.content.isNullOrBlank()) {
+                    "模型未返回可用内容"
+                } else {
+                    ReplyPipelinePolicy.replyOutputCorrection(maxMessages)
+                }
                 RuntimeLog.record(
                     host.context,
-                    "reply generation empty; attempt=$attempt; error=${writerOutcome.error.take(80)}",
+                    "reply generation output rejected; attempt=$attempt; reason=$issue; error=${writerOutcome.error.take(80)}",
                 )
-                if (attempt == 1 && writerOutcome.error.isNotBlank()) {
-                    correction = "上次模型未返回可用文本"
+                if (attempt == 1) {
+                    correction = issue
                     continue
                 }
                 break
             }
 
-            val issue = ReplyNaturalness.rejectionReason(
-                current,
-                profile = profile,
-                recentReplies = recentReplies + rejected,
-            )
+            val issue = ReplyPipelinePolicy.messageCountValidationError(current.size, maxMessages)
+                ?: current.firstNotNullOfOrNull { bubble ->
+                    ReplyNaturalness.rejectionReason(
+                        bubble.text,
+                        profile = profile,
+                        recentReplies = recentReplies + rejected,
+                    )
+                }
             if (issue == null) {
                 candidate = current
                 break
             }
 
-            rejected += current
-            host.learningDatabase?.recordQualityEvent(contactName, current, false, issue)
+            val rejectedBatch = current.joinToString("｜") { it.text }
+            rejected += rejectedBatch
+            current.forEach { bubble ->
+                host.learningDatabase?.recordQualityEvent(contactName, bubble.text, false, issue)
+            }
             RuntimeLog.record(
                 host.context,
-                "reply quality rejected; attempt=$attempt; reason=${issue.take(80)}; chars=${current.length}",
+                "reply quality rejected; attempt=$attempt; reason=${issue.take(80)}; bubbles=${current.size}; " +
+                    "chars=${current.sumOf { it.text.length }}; actions=${current.joinToString(",") { it.action.wireValue }}",
             )
             val switched = ModelRouter.markQualityRejected(
                 host.context,
@@ -453,7 +477,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         }
 
         val writer = writerOutcome ?: return null
-        var finalCandidate = candidate?.takeIf(String::isNotBlank) ?: run {
+        var finalCandidate = candidate?.takeIf { it.isNotEmpty() } ?: run {
             RuntimeLog.record(
                 host.context,
                 "reply generation exhausted; elapsedMs=${SystemClock.elapsedRealtime() - startedAt}; depth=$depth",
@@ -461,7 +485,15 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             return null
         }
 
-        if (depth != ReplyGenerationDepth.SINGLE && SystemClock.elapsedRealtime() < deadline) {
+        val requiresSemanticReview = ReplyPipelinePolicy.requiresSemanticReview(depth, finalCandidate.size)
+        var semanticReviewCompleted = false
+        RuntimeLog.record(
+            host.context,
+            "reply composition prepared; bubbles=${finalCandidate.size}; " +
+                "actions=${finalCandidate.joinToString(",") { it.action.wireValue }}; " +
+                "semanticReview=$requiresSemanticReview",
+        )
+        if (requiresSemanticReview && SystemClock.elapsedRealtime() < deadline) {
             val transcript = ReplyPipelinePolicy.transcript(recentThread)
             val reviewInput = buildString {
                 append("近期完整对话：\n")
@@ -470,8 +502,11 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                     append("\n结构化理解摘要（仅作辅助）：\n")
                     append(analysisContext)
                 }
-                append("\n\n待审核候选：\n")
-                append(finalCandidate)
+                append("\n\n待审核消息（动作标签仅用于说明表达作用，不会发送给联系人）：\n")
+                finalCandidate.forEachIndexed { index, bubble ->
+                    append(index + 1).append(". action=").append(bubble.action.wireValue)
+                        .append("；text=").append(bubble.text).append("\n")
+                }
             }
             host.setNextStep("检查回复是否贴合上下文", (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
             val reviewerDeadline = ReplyPipelinePolicy.stageDeadline(
@@ -494,7 +529,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             )
             reviewFragments += ContextFragment(
                 id = "review-instructions",
-                content = "\n" + ReplyPipelinePolicy.reviewInstructions(),
+                content = "\n" + ReplyPipelinePolicy.reviewInstructions(maxMessages),
                 priority = 100,
                 order = 800,
                 required = true,
@@ -523,6 +558,14 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 cancellation = cancellation,
             )
             val review = ReplyPipelinePolicy.parseReview(reviewOutcome.content)
+            if (finalCandidate.size > 1 && review == null) {
+                RuntimeLog.record(
+                    host.context,
+                    "reply batch rejected; reason=semantic_review_invalid; bubbles=${finalCandidate.size}",
+                )
+                return null
+            }
+            semanticReviewCompleted = review != null
             RuntimeLog.record(
                 host.context,
                 "reply review completed; parsed=${review != null}; durationMs=${reviewOutcome.durationMs}; reviewerEndpoint=${reviewOutcome.endpointId}",
@@ -534,25 +577,42 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                     return ReplyPipelinePolicy.noReplyRequiredResult(review)
                 }
                 ReplyReviewDecision.REWRITE -> {
-                    val revised = review.finalReply?.let(ReplyNaturalness::sanitize)
-                    val revisedIssue = revised?.let {
-                        ReplyNaturalness.rejectionReason(
-                            it,
-                            profile = profile,
-                            recentReplies = recentReplies + rejected + finalCandidate,
-                        )
-                    }
-                    if (!revised.isNullOrBlank() && revisedIssue == null) {
+                    val revised = review.finalBubbles
+                    val revisedIssue = ReplyPipelinePolicy.messageCountValidationError(revised.size, maxMessages)
+                        ?: revised.firstNotNullOfOrNull { bubble ->
+                            ReplyNaturalness.rejectionReason(
+                                bubble.text,
+                                profile = profile,
+                                recentReplies = recentReplies + rejected + finalCandidate.map(ReplyBubble::text),
+                            )
+                        }
+                    if (revised.isNotEmpty() && revisedIssue == null) {
                         finalCandidate = revised
                     } else {
                         RuntimeLog.record(
                             host.context,
-                            "reply review rewrite rejected locally; reason=${revisedIssue ?: "empty"}; useWriterCandidate=true",
+                            "reply review rewrite rejected locally; reason=${revisedIssue ?: "empty"}; bubbles=${finalCandidate.size}",
                         )
+                        if (maxMessages == 1 || finalCandidate.size > 1) {
+                            return null
+                        }
                     }
                 }
                 ReplyReviewDecision.PASS, null -> Unit
             }
+        }
+
+        if (finalCandidate.size > 1 && !semanticReviewCompleted) {
+            RuntimeLog.record(
+                host.context,
+                "reply batch rejected; reason=semantic_review_unavailable; bubbles=${finalCandidate.size}",
+            )
+            return null
+        }
+
+        if (ReplyPipelinePolicy.messageCountValidationError(finalCandidate.size, maxMessages) != null) {
+            RuntimeLog.record(host.context, "reply batch rejected; reason=message_count_limit; bubbles=${finalCandidate.size}; max=$maxMessages")
+            return null
         }
 
         // Do not accept an output if a new message arrived while the reviewer was finishing.
@@ -561,15 +621,23 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         ModelRouter.markAccepted(host.context, writer.endpointId)
         RuntimeLog.record(
             host.context,
-            "reply generation accepted; depth=$depth; elapsedMs=${SystemClock.elapsedRealtime() - startedAt}; chars=${finalCandidate.length}; endpointId=${writer.endpointId}",
+            "reply generation accepted; depth=$depth; elapsedMs=${SystemClock.elapsedRealtime() - startedAt}; " +
+                "bubbles=${finalCandidate.size}; chars=${finalCandidate.sumOf { it.text.length }}; " +
+                "actions=${finalCandidate.joinToString(",") { it.action.wireValue }}; endpointId=${writer.endpointId}",
         )
         return ChatReplyGenerationResult.ReadyToSend(finalCandidate)
     }
 
+    /** Compatibility view for legacy history surfaces; senders should use the List API. */
     fun generateValidatedOpening(
         action: String,
         context: OpeningContext,
-    ): String? {
+    ): String? = generateValidatedOpeningMessages(action, context)?.joinToString("\n")
+
+    fun generateValidatedOpeningMessages(
+        action: String,
+        context: OpeningContext,
+    ): List<String>? {
         host.activeGenerationCancellation?.cancel()
         val cancellation = ModelCallCancellation()
         host.activeGenerationCancellation = cancellation
@@ -627,7 +695,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         action: String,
         context: OpeningContext,
         cancellation: ModelCallCancellation,
-    ): String? {
+    ): List<String>? {
         val contactName = context.contactName
         val rejected = mutableListOf<String>()
         var totalAttempts = 0
@@ -645,38 +713,56 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             cancellation.throwIfCancelled()
             totalAttempts++
             host.setNextStep("$action（第 $totalAttempts 次）", ModelRouter.MAX_GENERATION_WAIT_MS)
-            val candidate = genOpening(context, recentPatterns, rejected, correction)?.let(ReplyNaturalness::sanitize)
+            val rawCandidate = genOpening(context, recentPatterns, rejected, correction)
             cancellation.throwIfCancelled()
             if (!host.isRunning) throw StoppedException()
-            if (candidate.isNullOrBlank()) {
+            if (rawCandidate.isNullOrBlank()) {
                 modelFailures++
                 RuntimeLog.record(
                     host.context,
                     "opening generation empty; attempt=$totalAttempts; modelFailures=$modelFailures",
                 )
                 if (modelFailures < 2) {
-                    host.setNextStep("开场白生成失败，换通道后再试一次", 3000)
+                    host.setNextStep("开场消息生成失败，换通道后再试一次", 3000)
                     host.sleep(3000)
                 }
                 continue
             }
-            val issue = ReplyNaturalness.rejectionReason(
-                candidate,
+            val bubbles = ReplyPipelinePolicy.parseReplyBubbles(rawCandidate)
+            if (bubbles == null) {
+                qualityFailures++
+                correction = OpeningReplyPolicy.outputCorrection()
+                RuntimeLog.record(
+                    host.context,
+                    "opening batch rejected; reason=invalid_structured_output; attempt=$totalAttempts",
+                )
+                if (totalAttempts < 3 && qualityFailures < 2) {
+                    host.setNextStep("开场消息格式不合规，重新生成", 1000)
+                    host.sleep(1000)
+                }
+                continue
+            }
+            val candidateMessages = bubbles.map(ReplyBubble::text)
+            val candidateText = candidateMessages.joinToString("\n")
+            val issue = OpeningReplyPolicy.batchRejectionReason(
+                bubbles = bubbles,
+                context = context,
+                recent = recentPatterns,
                 profile = profile,
-                recentReplies = rejected,
-            ) ?: OpeningReplyPolicy.rejectionReason(candidate, context, recentPatterns)
+                excludedReplies = rejected,
+            )
             if (issue != null) {
                 qualityFailures++
                 correction = issue
-                if (candidate !in rejected) rejected += candidate
-                host.learningDatabase?.recordQualityEvent(contactName, candidate, false, issue)
+                candidateMessages.filterNot { it in rejected }.forEach(rejected::add)
+                host.learningDatabase?.recordQualityEvent(contactName, candidateText, false, issue)
                 RuntimeLog.record(
                     host.context,
-                    "opening quality rejected; attempt=$totalAttempts; reason=${issue.take(80)}; chars=${candidate.length}",
+                    "opening batch quality rejected; attempt=$totalAttempts; reason=${issue.take(80)}; bubbles=${bubbles.size}",
                 )
                 val switched = ModelRouter.markQualityRejected(host.context)
                 if (totalAttempts < 3 && qualityFailures < 2) {
-                    val next = if (switched) "$issue，切换下一模型" else "$issue，重新生成开场白"
+                    val next = if (switched) "$issue，切换下一模型" else "$issue，重新生成开场"
                     host.setNextStep(next, 1000)
                     host.sleep(1000)
                 }
@@ -684,12 +770,12 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             }
             cancellation.throwIfCancelled()
             ModelRouter.markAccepted(host.context)
-            host.learningDatabase?.recordQualityEvent(contactName, candidate, true, "accepted")
+            host.learningDatabase?.recordQualityEvent(contactName, candidateText, true, "accepted")
             RuntimeLog.record(
                 host.context,
-                "opening generation accepted; attempts=$totalAttempts; chars=${candidate.length}",
+                "opening batch accepted; attempts=$totalAttempts; bubbles=${bubbles.size}; chars=${candidateText.length}",
             )
-            return candidate
+            return candidateMessages
         }
         RuntimeLog.record(
             host.context,

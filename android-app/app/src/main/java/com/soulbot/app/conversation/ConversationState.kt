@@ -113,20 +113,48 @@ internal object ConversationStatePolicy {
         Regex("""(哈哈|嘿嘿|笑死|笑哭|😂|🤣|hhh|hahaha)""", RegexOption.IGNORE_CASE).containsMatchIn(value)
 }
 
-internal enum class SendAttemptDisposition { READY, ALREADY_CONFIRMED, UNCERTAIN }
+internal enum class SendAttemptDisposition { READY, RETRY_READY, ALREADY_CONFIRMED, UNCERTAIN, EXHAUSTED }
 
 internal data class SendAttemptReservation(
     val disposition: SendAttemptDisposition,
     val outgoingBaseline: Int,
+    val bodyOccurrenceBaseline: Int = -1,
 )
 
 internal object SendAttemptPolicy {
-    fun disposition(state: String?, outgoingCount: Int, outgoingBaseline: Int): SendAttemptDisposition =
-        when (state) {
-            "CONFIRMED" -> SendAttemptDisposition.ALREADY_CONFIRMED
-            "CLICKED", "UNCERTAIN" -> if (outgoingCount > outgoingBaseline) {
-                SendAttemptDisposition.ALREADY_CONFIRMED
-            } else SendAttemptDisposition.UNCERTAIN
-            else -> SendAttemptDisposition.READY
+    fun disposition(
+        state: String?,
+        bodyOccurrenceCount: Int,
+        bodyOccurrenceBaseline: Int,
+    ): SendAttemptDisposition = when (state) {
+        "CONFIRMED" -> SendAttemptDisposition.ALREADY_CONFIRMED
+        "RETRY_PREPARED" -> SendAttemptDisposition.RETRY_READY
+        "CLICKED", "UNCERTAIN", "CLICK_REJECTED" -> if (
+            bodyOccurrenceBaseline >= 0 && bodyOccurrenceCount > bodyOccurrenceBaseline
+        ) {
+            SendAttemptDisposition.ALREADY_CONFIRMED
+        } else {
+            SendAttemptDisposition.UNCERTAIN
         }
+        "RETRY_CLICKED", "EXHAUSTED" -> if (
+            bodyOccurrenceBaseline >= 0 && bodyOccurrenceCount > bodyOccurrenceBaseline
+        ) {
+            SendAttemptDisposition.ALREADY_CONFIRMED
+        } else {
+            SendAttemptDisposition.EXHAUSTED
+        }
+        else -> SendAttemptDisposition.READY
+    }
+
+    fun canPrepareRetry(state: String?, bodyOccurrenceBaseline: Int): Boolean =
+        state in setOf("CLICKED", "UNCERTAIN", "CLICK_REJECTED") && bodyOccurrenceBaseline >= 0
+
+    fun stateAfterClick(state: String?): String =
+        if (state == "RETRY_PREPARED") "RETRY_CLICKED" else "CLICKED"
+
+    fun stateAfterNoClick(state: String?): String =
+        if (state == "RETRY_CLICKED") "EXHAUSTED" else "CLICK_REJECTED"
+
+    fun stateAfterUnconfirmed(state: String?): String =
+        if (state == "RETRY_CLICKED") "EXHAUSTED" else "UNCERTAIN"
 }

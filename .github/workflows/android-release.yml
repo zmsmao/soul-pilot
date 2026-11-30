@@ -27,7 +27,7 @@ concurrency:
 jobs:
   validate-signing:
     name: Validate repository signing secrets (no publication)
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feat/release-signing-automation' || github.event.pull_request.head.ref == 'fix/message-delivery-queue' || github.event.pull_request.head.ref == 'feat/ui-runtime-readiness' || github.event.pull_request.head.ref == 'feat/contact-level-private-chat-queue' || github.event.pull_request.head.ref == 'feat/square-live-guard-inapp-updater') && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feat/release-signing-automation' || github.event.pull_request.head.ref == 'fix/message-delivery-queue' || github.event.pull_request.head.ref == 'feat/ui-runtime-readiness' || github.event.pull_request.head.ref == 'feat/contact-level-private-chat-queue' || github.event.pull_request.head.ref == 'feat/square-live-guard-inapp-updater' || github.event.pull_request.head.ref == 'feature/short-message-retry-2.2.4') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Check out source

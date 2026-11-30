@@ -4,6 +4,11 @@ import com.soulbot.app.conversation.ConversationIncomingEvent
 
 /** Pure queue rules shared by persistence code and regression tests. */
 internal object MessageQueuePolicy {
+    const val MAX_AUTOMATIC_RETRIES = 1
+
+    fun mayRetry(currentAttemptCount: Int, maxAttempts: Int = MAX_AUTOMATIC_RETRIES): Boolean =
+        currentAttemptCount.coerceAtLeast(0) < maxAttempts.coerceAtLeast(0)
+
     fun alignIncoming(
         incomingTexts: List<String>,
         eventKeys: List<String>,

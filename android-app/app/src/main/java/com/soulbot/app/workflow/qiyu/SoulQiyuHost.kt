@@ -32,15 +32,28 @@ internal interface SoulQiyuHost : SoulWorkflowHost {
         state: com.soulbot.app.queue.MessageQueueState,
         reason: String = "",
     )
+    fun retryQueueEvents(contactName: String, eventKeys: List<String>, reason: String)
+    fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int
     fun visibleTitleTexts(): List<String>
     fun readQiyuSignature(): String
-    fun generateValidatedChatReply(contactName: String, thread: List<Pair<String, String>>, focusIncoming: List<String>, scene: ReplyScene): ChatReplyGenerationResult?
+    fun generateValidatedChatReply(contactName: String, thread: List<Pair<String, String>>, focusIncoming: List<String>, scene: ReplyScene, maxMessages: Int): ChatReplyGenerationResult?
     fun generateValidatedOpening(action: String, context: OpeningContext): String?
+    fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>?
     fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo>
     fun splitReply(text: String): List<String>
     fun outgoingOccurrenceCount(text: String): Int
     fun send(
         text: String,
+        expectedContact: String? = null,
+        inputTimeoutMs: Long? = null,
+        onInputWritten: (String) -> Unit = {},
+        onSendClick: () -> Unit = {},
+        idempotencyKey: String? = null,
+        sceneOverride: ReplyScene? = null,
+        expectedEventAnchor: String? = null,
+    ): Boolean
+    fun send(
+        messages: List<String>,
         expectedContact: String? = null,
         inputTimeoutMs: Long? = null,
         onInputWritten: (String) -> Unit = {},
@@ -55,6 +68,13 @@ internal interface SoulQiyuHost : SoulWorkflowHost {
         reply: String,
         opening: OpeningContext? = null,
         scene: ReplyScene = opening?.scene ?: ReplyScene.CHAT,
+    )
+    fun recordAutomatedInteraction(
+        contactName: String,
+        incomingMessages: List<String>,
+        replies: List<String>,
+        opening: OpeningContext?,
+        scene: ReplyScene,
     )
     fun recordHistory(contactName: String, context: String, reply: String)
     fun gotoChatList(): Boolean

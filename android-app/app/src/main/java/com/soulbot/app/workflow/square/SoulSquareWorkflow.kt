@@ -329,10 +329,11 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                     val openingContext = OpeningContext(ReplyScene.SQUARE, name, text)
                     val initialIncoming = incomingSignature(host.readThread())
                     val initialEventAnchor = host.currentIncomingMessageKeys(name).joinToString(",")
-                    val reply = host.generateValidatedOpening(
+                    val replyMessages = host.generateValidatedOpeningMessages(
                         "生成给 $name 的广场开场白",
                         openingContext,
                     )
+                    val reply = replyMessages?.joinToString("\n")
                     val canSend = host.isRunning && host.isOnChat() && host.isExpectedConversation(name) &&
                         host.pendingIncomingVoiceBubbles().isEmpty() &&
                         incomingSignature(host.readThread()) == initialIncoming &&
@@ -343,7 +344,7 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                             host.currentIncomingMessageKeys(name).joinToString(",") != initialEventAnchor
                         if (currentThreadChanged) {
                             host.setNextStep("对方已发来新消息，取消广场开场并直接回复")
-                            val replied = host.replyToCurrentConversation(name, ConversationSeenTracker())
+                            val replied = host.replyToCurrentConversation(name, ConversationSeenTracker(), maxMessages = 1)
                             if (replied) {
                                 seenDm += postKey
                                 greetDb.recordGreet(name, text)
@@ -366,8 +367,8 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                             it,
                         )
                     }
-                    val sent = reply != null && canSend && host.send(
-                        reply,
+                    val sent = !replyMessages.isNullOrEmpty() && canSend && host.send(
+                        replyMessages.orEmpty(),
                         expectedContact = name,
                         idempotencyKey = squareSendKey,
                         sceneOverride = ReplyScene.SQUARE,
@@ -377,7 +378,7 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                         host.currentIncomingMessageKeys(name).joinToString(",") != initialEventAnchor
                     ) {
                         host.setNextStep("广场开场发送前收到新消息，改为回复最新内容")
-                        val replied = host.replyToCurrentConversation(name, ConversationSeenTracker())
+                        val replied = host.replyToCurrentConversation(name, ConversationSeenTracker(), maxMessages = 1)
                         if (replied) {
                             seenDm += postKey
                             greetDb.recordGreet(name, text)
@@ -388,8 +389,10 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                     if (sent) {
                         seenDm += postKey
                         greetDb.recordGreet(name, text)
-                        host.recordAutomatedInteraction(name, listOf(text), reply, openingContext, scene = ReplyScene.SQUARE)
-                        host.recordHistory(name, text, reply)
+                        host.recordAutomatedInteraction(
+                            name, listOf(text), replyMessages.orEmpty(), openingContext, ReplyScene.SQUARE,
+                        )
+                        host.recordHistory(name, text, reply.orEmpty())
                     }
                     RuntimeLog.record(
                         host.context,
