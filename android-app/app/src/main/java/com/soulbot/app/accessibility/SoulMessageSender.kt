@@ -57,6 +57,10 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
         sceneOverride: ReplyScene? = null,
         expectedEventAnchor: String? = null,
     ): Boolean {
+        if (host.pendingIncomingVoiceBubbles().isNotEmpty()) {
+            RuntimeLog.record(host.context, "message batch rejected; reason=pending_incoming_voice")
+            return false
+        }
         val batch = messages.map { it.trim() }.filter(String::isNotBlank)
         if (batch.isEmpty() || batch.any { message -> message.any { it.code == 10 || it.code == 13 } }) {
             RuntimeLog.record(host.context, "message batch rejected; reason=invalid_list_payload")
@@ -261,10 +265,15 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                 }
             }
             var inputReady = false
-            val inputDeadline = inputTimeoutMs?.let { System.currentTimeMillis() + it }
+            val inputDeadline = System.currentTimeMillis() +
+                (inputTimeoutMs ?: ReplyPipelinePolicy.MESSAGE_INPUT_TIMEOUT_MS)
             while (host.isRunning && host.isOnChat() && !inputReady) {
                 if (expectedContact != null && !host.hasConfirmedConversationName(expectedContact)) return false
-                if (inputDeadline != null && System.currentTimeMillis() >= inputDeadline) {
+                if (!expectedEventIsCurrent()) {
+                    RuntimeLog.record(host.context, "message input stopped; reason=incoming_changed; part=${i + 1}")
+                    return false
+                }
+                if (System.currentTimeMillis() >= inputDeadline) {
                     RuntimeLog.record(host.context, "message input timed out; attemptId=$attemptId; part=${i + 1}")
                     return false
                 }

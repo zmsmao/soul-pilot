@@ -594,9 +594,8 @@ class SoulBotService : AccessibilityService() {
         action: String,
         context: OpeningContext,
     ): List<String>? = generateValidatedOpening(action, context)
-        ?.trim()
-        ?.takeIf(String::isNotBlank)
-        ?.let(::listOf)
+        ?.let(::splitReply)
+        ?.takeIf { it.isNotEmpty() }
 
     internal fun memoryThreadId(contactName: String): String =
         conversationContextManager.memoryThreadId(contactName)

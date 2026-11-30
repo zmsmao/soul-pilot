@@ -54,6 +54,7 @@ class ReplyPipelinePolicyTest {
     fun changedIncomingContextMayBeReprocessedOnlyOnce() {
         assertEquals(1, ReplyPipelinePolicy.MAX_NEW_MESSAGE_REPROCESSES)
         assertEquals(2, ReplyPipelinePolicy.MAX_CONVERSATION_PROCESSING_CYCLES)
+        assertEquals(15_000L, ReplyPipelinePolicy.MESSAGE_INPUT_TIMEOUT_MS)
         assertTrue(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(0))
         assertFalse(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(1))
         assertFalse(ReplyPipelinePolicy.mayReprocessAfterIncomingChange(2))
