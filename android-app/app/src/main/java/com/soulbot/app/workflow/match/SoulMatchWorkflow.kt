@@ -111,11 +111,7 @@ internal class SoulMatchWorkflow(private val host: SoulMatchHost) {
             return false
         }
         val hasConversationHistory = host.hasConversationHistory(contactName, ReplyScene.SOUL_MATCH)
-        val firstContactMessageLimit = if (hasConversationHistory) {
-            ReplyPipelinePolicy.MAX_REPLY_MESSAGES
-        } else {
-            1
-        }
+        val firstContactMessageLimit = ReplyPipelinePolicy.maxMessagesForContact(hasConversationHistory)
         val route = OpeningConversationRoute.action(thread, hasConversationHistory)
         host.learnFromManualReplies(contactName, thread, ReplyScene.SOUL_MATCH)
         val pendingIncoming = OpeningConversationRoute.pendingIncoming(thread)
