@@ -268,7 +268,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             "动态、签名或引力签原文：${context.content.take(1500)}\n" +
             "星座（弱背景，不推断性格）：${context.zodiac.take(100)}\n" +
             "系统匹配理由（不是对方的发言）：${context.matchReason.take(500)}\n" +
-            "资料到此结束。请写一句简短开场；不要求提问，也不要求把所有资料都用上。"
+            "资料到此结束。判断本轮有几个彼此独立、值得说出口的小意思；可以只发一条，也可以按自然打字顺序拆成多条短消息，不要求提问，也不要求把所有资料都用上。按系统要求输出结构化JSON。"
         val built = ConversationContextBuilder.build(
             baseSystemPrompt = baseSystemPrompt(),
             fragments = openingFragments,
@@ -616,10 +616,16 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         return ChatReplyGenerationResult.ReadyToSend(finalCandidate)
     }
 
+    /** Compatibility view for legacy history surfaces; senders should use the List API. */
     fun generateValidatedOpening(
         action: String,
         context: OpeningContext,
-    ): String? {
+    ): String? = generateValidatedOpeningMessages(action, context)?.joinToString("\n")
+
+    fun generateValidatedOpeningMessages(
+        action: String,
+        context: OpeningContext,
+    ): List<String>? {
         host.activeGenerationCancellation?.cancel()
         val cancellation = ModelCallCancellation()
         host.activeGenerationCancellation = cancellation
@@ -677,7 +683,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         action: String,
         context: OpeningContext,
         cancellation: ModelCallCancellation,
-    ): String? {
+    ): List<String>? {
         val contactName = context.contactName
         val rejected = mutableListOf<String>()
         var totalAttempts = 0
@@ -695,38 +701,55 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             cancellation.throwIfCancelled()
             totalAttempts++
             host.setNextStep("$action（第 $totalAttempts 次）", ModelRouter.MAX_GENERATION_WAIT_MS)
-            val candidate = genOpening(context, recentPatterns, rejected, correction)?.let(ReplyNaturalness::sanitize)
+            val rawCandidate = genOpening(context, recentPatterns, rejected, correction)
             cancellation.throwIfCancelled()
             if (!host.isRunning) throw StoppedException()
-            if (candidate.isNullOrBlank()) {
+            if (rawCandidate.isNullOrBlank()) {
                 modelFailures++
                 RuntimeLog.record(
                     host.context,
                     "opening generation empty; attempt=$totalAttempts; modelFailures=$modelFailures",
                 )
                 if (modelFailures < 2) {
-                    host.setNextStep("开场白生成失败，换通道后再试一次", 3000)
+                    host.setNextStep("开场消息生成失败，换通道后再试一次", 3000)
                     host.sleep(3000)
                 }
                 continue
             }
-            val issue = ReplyNaturalness.rejectionReason(
-                candidate,
+            val bubbles = ReplyPipelinePolicy.parseReplyBubbles(rawCandidate)
+            if (bubbles == null) {
+                qualityFailures++
+                correction = OpeningReplyPolicy.outputCorrection()
+                RuntimeLog.record(
+                    host.context,
+                    "opening batch rejected; reason=invalid_structured_output; attempt=$totalAttempts",
+                )
+                if (totalAttempts < 3 && qualityFailures < 2) {
+                    host.setNextStep("开场消息格式不合规，重新生成", 1000)
+                    host.sleep(1000)
+                }
+                continue
+            }
+            val candidateMessages = bubbles.map(ReplyBubble::text)
+            val candidateText = candidateMessages.joinToString("\n")
+            val issue = OpeningReplyPolicy.batchRejectionReason(
+                bubbles = bubbles,
+                context = context,
+                recent = recentPatterns,
                 profile = profile,
-                recentReplies = rejected,
-            ) ?: OpeningReplyPolicy.rejectionReason(candidate, context, recentPatterns)
+            )
             if (issue != null) {
                 qualityFailures++
                 correction = issue
-                if (candidate !in rejected) rejected += candidate
-                host.learningDatabase?.recordQualityEvent(contactName, candidate, false, issue)
+                candidateMessages.filterNot { it in rejected }.forEach(rejected::add)
+                host.learningDatabase?.recordQualityEvent(contactName, candidateText, false, issue)
                 RuntimeLog.record(
                     host.context,
-                    "opening quality rejected; attempt=$totalAttempts; reason=${issue.take(80)}; chars=${candidate.length}",
+                    "opening batch quality rejected; attempt=$totalAttempts; reason=${issue.take(80)}; bubbles=${bubbles.size}",
                 )
                 val switched = ModelRouter.markQualityRejected(host.context)
                 if (totalAttempts < 3 && qualityFailures < 2) {
-                    val next = if (switched) "$issue，切换下一模型" else "$issue，重新生成开场白"
+                    val next = if (switched) "$issue，切换下一模型" else "$issue，重新生成开场"
                     host.setNextStep(next, 1000)
                     host.sleep(1000)
                 }
@@ -734,12 +757,12 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             }
             cancellation.throwIfCancelled()
             ModelRouter.markAccepted(host.context)
-            host.learningDatabase?.recordQualityEvent(contactName, candidate, true, "accepted")
+            host.learningDatabase?.recordQualityEvent(contactName, candidateText, true, "accepted")
             RuntimeLog.record(
                 host.context,
-                "opening generation accepted; attempts=$totalAttempts; chars=${candidate.length}",
+                "opening batch accepted; attempts=$totalAttempts; bubbles=${bubbles.size}; chars=${candidateText.length}",
             )
-            return candidate
+            return candidateMessages
         }
         RuntimeLog.record(
             host.context,

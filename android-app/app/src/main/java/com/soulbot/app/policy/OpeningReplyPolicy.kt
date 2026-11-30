@@ -24,7 +24,9 @@ object OpeningReplyPolicy {
         append("匹配理由是系统提示，不是对方说过的话；距离近也不证明我们住在同一城市。")
         append("如果只有昵称、星座或同城等弱资料，允许一句简短普通招呼，不必强找话题，不解释昵称。")
         append("不要编造自己的经历、位置、爱好或与对方的共同经历，不伪造熟悉感，不为了口语化堆哈哈、表情和错别字。")
-        append("只输出自然简短的聊天正文，不输出分析或多个备选。")
+        append("这一轮允许由1到5条独立短消息组成，具体数量由内容决定；一条已经足够时就只发一条，只有确实存在多个不同表达动作时才拆成2到3条，绝不为凑数拆句或补话。")
+        append("每条不超过12个Unicode字符，标点和表情也计入；每条只表达一个动作，不能重复同一意思。最多一个自然问题，若有问题必须放在最后。")
+        append("只输出一个JSON对象，不要Markdown、分析或多个备选，格式：{\"messages\":[{\"action\":\"react\",\"text\":\"短消息\"}]}。action仅允许react、answer、share、banter、ask、close。")
     }
 
     fun fingerprint(text: String, context: OpeningContext): OpeningFingerprint {
@@ -81,6 +83,35 @@ object OpeningReplyPolicy {
         }
         return null
     }
+
+    /** Validate each bubble independently and in sequence, including repetition inside this batch. */
+    fun batchRejectionReason(
+        bubbles: List<ReplyBubble>,
+        context: OpeningContext,
+        recent: List<OpeningFingerprint>,
+        profile: ChatStyleProfile? = null,
+    ): String? {
+        ReplyPipelinePolicy.replyBubblesValidationError(bubbles)?.let { return it }
+        if (bubbles.sumOf { questionCount(it.text) } > 1) {
+            return "整组开场最多保留一个有内容的问题"
+        }
+        val acceptedPatterns = recent.toMutableList()
+        val acceptedTexts = mutableListOf<String>()
+        for (bubble in bubbles) {
+            val issue = ReplyNaturalness.rejectionReason(
+                bubble.text,
+                profile = profile,
+                recentReplies = acceptedTexts,
+            ) ?: rejectionReason(bubble.text, context, acceptedPatterns)
+            if (issue != null) return issue
+            acceptedTexts += bubble.text
+            acceptedPatterns += fingerprint(bubble.text, context)
+        }
+        return null
+    }
+
+    fun outputCorrection(): String =
+        "开场输出格式不合规。只输出JSON对象 {\"messages\":[{\"action\":\"react\",\"text\":\"短消息\"}]}；messages为1到5条，每条最多12个Unicode字符；一条足够时不强行增加，只有不同表达动作才拆分。"
 
     /** Model hints deliberately contain no normalized text or another contact's details. */
     fun recentPatternHint(recent: List<OpeningFingerprint>): String {
