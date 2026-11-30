@@ -24,8 +24,6 @@ import com.google.android.material.snackbar.Snackbar
 import com.soulbot.app.R
 import com.soulbot.app.logging.RuntimeLog
 import com.soulbot.app.update.UpdateRepository
-import com.soulbot.app.data.ConversationMemoryDatabase
-import com.soulbot.app.conversation.ReplyScene
 import com.soulbot.app.queue.ContactTaskQueue
 import com.soulbot.app.queue.ContactTaskState
 import com.soulbot.app.queue.ContactTaskOutcome
@@ -384,7 +382,6 @@ class MainActivity : AppCompatActivity() {
             ContactTaskState.PENDING -> MessageQueueState.PENDING
             ContactTaskState.PROCESSING -> MessageQueueState.PROCESSING
             ContactTaskState.RETRY_WAIT -> MessageQueueState.RETRY_WAIT
-            ContactTaskState.VERIFY_SEND -> MessageQueueState.SEND_UNCERTAIN
             ContactTaskState.DONE -> when (task.outcome) {
                 ContactTaskOutcome.SENT -> MessageQueueState.SENT
                 ContactTaskOutcome.NO_REPLY -> MessageQueueState.NO_REPLY_REQUIRED
@@ -397,7 +394,6 @@ class MainActivity : AppCompatActivity() {
             ContactTaskState.PENDING -> "私聊联系人 · 等待按序处理"
             ContactTaskState.PROCESSING -> "私聊联系人 · 正在处理"
             ContactTaskState.RETRY_WAIT -> "私聊联系人 · 等待重试"
-            ContactTaskState.VERIFY_SEND -> "私聊联系人 · 发送结果待确认"
             ContactTaskState.DONE -> when (task.outcome) {
                 ContactTaskOutcome.SENT -> "本轮已成功回复"
                 ContactTaskOutcome.NO_REPLY -> "AI 判断本轮无需回复"
@@ -426,12 +422,11 @@ class MainActivity : AppCompatActivity() {
             ContactTaskState.PENDING -> "等待按 FIFO 顺序处理"
             ContactTaskState.PROCESSING -> "正在进入私聊并读取当前对话"
             ContactTaskState.RETRY_WAIT -> "上次处理失败，等待自动重试"
-            ContactTaskState.VERIFY_SEND -> "发送操作已经执行，但无法确认消息是否成功发出。为避免重复发送，队列暂时暂停在此联系人。"
             ContactTaskState.DONE -> when (task.outcome) {
                 ContactTaskOutcome.SENT -> "本轮回复已确认发送"
                 ContactTaskOutcome.NO_REPLY -> "AI 判断本轮无需回复"
                 ContactTaskOutcome.MANUAL -> "已人工标记处理"
-                ContactTaskOutcome.FAILED -> "自动重入一次仍失败，已停止自动处理。检查最近错误后，可手动重新入队。"
+                ContactTaskOutcome.FAILED -> "发送及联系人自动重试已耗尽，本轮已停止。检查最近错误后，可手动重新入队。"
                 null -> "本轮已处理"
             }
         }
@@ -445,54 +440,6 @@ class MainActivity : AppCompatActivity() {
             .setMessage(detail)
             .setCancelable(true)
         when (task.state) {
-            ContactTaskState.VERIFY_SEND -> {
-                dialog.setPositiveButton("已确认这条已发送") { _, _ ->
-                    if (task.memoryThreadId.isNotBlank()) {
-                        val memory = ConversationMemoryDatabase(applicationContext)
-                        try {
-                            val pendingBatch = memory.pendingReplyBatch(task.memoryThreadId, ReplyScene.CHAT)
-                            memory.resolveUncertainSendAttempts(
-                                task.memoryThreadId,
-                                wasSent = true,
-                                scene = ReplyScene.CHAT,
-                                batchKey = pendingBatch?.batchKey,
-                            )
-                            if (pendingBatch != null) {
-                                // Only the ambiguous bubble was manually confirmed. Keep the
-                                // original batch queued so the sender can continue later bubbles.
-                                contactTaskQueue.resumeAfterSendConfirmed(task.contactKey)
-                            } else {
-                                contactTaskQueue.confirmSent(task.contactKey)
-                            }
-                        } finally {
-                            memory.close()
-                        }
-                    } else {
-                        Snackbar.make(queueList, "缺少发送记录身份，不能安全确认", Snackbar.LENGTH_LONG).show()
-                    }
-                    renderInbox()
-                }
-                dialog.setNegativeButton("确认未发送，重新处理") { _, _ ->
-                    if (task.memoryThreadId.isNotBlank()) {
-                        val memory = ConversationMemoryDatabase(applicationContext)
-                        try {
-                            val pendingBatch = memory.pendingReplyBatch(task.memoryThreadId, ReplyScene.CHAT)
-                            memory.resolveUncertainSendAttempts(
-                                task.memoryThreadId,
-                                wasSent = false,
-                                scene = ReplyScene.CHAT,
-                                batchKey = pendingBatch?.batchKey,
-                            )
-                            contactTaskQueue.retryAfterSendConfirmedNotSent(task.contactKey)
-                        } finally {
-                            memory.close()
-                        }
-                    } else {
-                        Snackbar.make(queueList, "缺少发送记录身份，不能安全重试", Snackbar.LENGTH_LONG).show()
-                    }
-                    renderInbox()
-                }
-            }
             ContactTaskState.RETRY_WAIT -> {
                 dialog.setPositiveButton("立即重试") { _, _ ->
                     contactTaskQueue.retryNow(task.contactKey)
