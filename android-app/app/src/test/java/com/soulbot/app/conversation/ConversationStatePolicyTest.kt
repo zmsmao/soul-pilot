@@ -132,6 +132,7 @@ class SendAttemptPolicyTest {
     @Test fun oneRetryTokenSurvivesRestartButCannotBeConsumedTwice() {
         assertTrue(SendAttemptPolicy.canPrepareRetry("CLICKED", 0))
         assertTrue(SendAttemptPolicy.canPrepareRetry("UNCERTAIN", 2))
+        assertTrue(SendAttemptPolicy.canPrepareRetry("CLICK_REJECTED", 0))
         assertFalse(SendAttemptPolicy.canPrepareRetry("RETRY_CLICKED", 0))
         assertFalse(SendAttemptPolicy.canPrepareRetry("EXHAUSTED", 0))
         assertEquals(
@@ -144,6 +145,8 @@ class SendAttemptPolicyTest {
         )
         assertEquals("RETRY_CLICKED", SendAttemptPolicy.stateAfterClick("RETRY_PREPARED"))
         assertEquals("EXHAUSTED", SendAttemptPolicy.stateAfterUnconfirmed("RETRY_CLICKED"))
+        assertEquals("UNCERTAIN", SendAttemptPolicy.stateAfterNoClick("CLICKED"))
+        assertEquals("EXHAUSTED", SendAttemptPolicy.stateAfterNoClick("RETRY_CLICKED"))
         assertEquals("UNCERTAIN", SendAttemptPolicy.stateAfterUnconfirmed("CLICKED"))
     }
 }
