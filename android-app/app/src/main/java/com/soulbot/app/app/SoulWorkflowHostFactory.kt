@@ -110,6 +110,8 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     service.currentConversationHasChanged(name, thread)
                 override fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean =
                     service.replyToCurrentConversation(name, seen)
+                override fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker, maxMessages: Int): Boolean =
+                    service.replyToCurrentConversation(name, seen, maxMessages)
                 override fun isOnChat(): Boolean = service.isOnChat()
                 override fun pendingIncomingVoiceBubbles(): List<AccessibilityNodeInfo> = service.pendingIncomingVoiceBubbles()
                 override fun thinkDelay(): Long = service.thinkDelay()
@@ -328,6 +330,8 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     service.generateValidatedOpeningMessages(action, context)
                 override fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean =
                     service.replyToCurrentConversation(name, seen)
+                override fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker, maxMessages: Int): Boolean =
+                    service.replyToCurrentConversation(name, seen, maxMessages)
                 override fun returnToList(): Boolean = service.returnToList()
                 override fun memoryThreadId(name: String): String = service.memoryThreadId(name)
                 override fun send(text: String, expectedContact: String?, idempotencyKey: String?, sceneOverride: ReplyScene?, expectedEventAnchor: String?): Boolean =
