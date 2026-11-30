@@ -25,7 +25,7 @@ import org.junit.Test
 class OpeningReplyPolicyTest {
     private val nameOnly = OpeningContext(ReplyScene.SOUL_MATCH, contactName = "半盏清酒", zodiac = "双子座")
 
-    @Test fun acceptsVariableLengthOpeningMessageListsWithoutForcingMultipleBubbles() {
+    @Test fun openingMustContainExactlyOneMessage() {
         val one = listOf(ReplyBubble(ReplyMessageAction.REACT, "嗨，来打个招呼"))
         assertNull(OpeningReplyPolicy.batchRejectionReason(one, nameOnly, emptyList()))
 
@@ -34,11 +34,13 @@ class OpeningReplyPolicyTest {
             ReplyBubble(ReplyMessageAction.REACT, "火锅不错诶"),
             ReplyBubble(ReplyMessageAction.ASK, "去哪逛了"),
         )
-        assertNull(OpeningReplyPolicy.batchRejectionReason(multiple, context, emptyList()))
+        assertNotNull(OpeningReplyPolicy.batchRejectionReason(multiple, context, emptyList()))
+
         val prompt = OpeningReplyPolicy.prompt(context)
         assertTrue(prompt.contains("\"messages\""))
-        assertTrue(prompt.contains("1到5条"))
-        assertTrue(prompt.contains("一条已经足够时就只发一条"))
+        assertTrue(prompt.contains("固定只发送一条"))
+        assertFalse(prompt.contains("1到5条"))
+        assertTrue(OpeningReplyPolicy.outputCorrection().contains("messages必须恰好1条"))
     }
 
     @Test fun openingBatchStillRejectsMultipleQuestionsAndOverlongBubbles() {
