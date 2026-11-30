@@ -146,7 +146,7 @@ internal object SendAttemptPolicy {
         if (state == "RETRY_PREPARED") "RETRY_CLICKED" else "CLICKED"
 
     fun stateAfterNoClick(state: String?): String =
-        if (state == "RETRY_CLICKED") "EXHAUSTED" else "UNCERTAIN"
+        if (state == "RETRY_CLICKED") "EXHAUSTED" else "CLICK_REJECTED"
 
     fun stateAfterUnconfirmed(state: String?): String =
         if (state == "RETRY_CLICKED") "EXHAUSTED" else "UNCERTAIN"
