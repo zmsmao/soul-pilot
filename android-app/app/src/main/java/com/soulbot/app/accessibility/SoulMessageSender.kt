@@ -248,6 +248,10 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
 
                 if (sent) {
                     if (durablePartKey != null) host.memoryDatabase?.markSendAttemptConfirmed(durablePartKey)
+                    RuntimeLog.record(
+                        host.context,
+                        "message bubble confirmed; attemptId=$attemptId; part=${i + 1}; parts=${pieces.size}",
+                    )
                     break
                 }
                 // Only click again when the original text is still in the input box.
