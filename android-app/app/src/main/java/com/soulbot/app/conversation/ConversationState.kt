@@ -113,7 +113,7 @@ internal object ConversationStatePolicy {
         Regex("""(哈哈|嘿嘿|笑死|笑哭|😂|🤣|hhh|hahaha)""", RegexOption.IGNORE_CASE).containsMatchIn(value)
 }
 
-internal enum class SendAttemptDisposition { READY, ALREADY_CONFIRMED, UNCERTAIN }
+internal enum class SendAttemptDisposition { READY, RETRY_READY, ALREADY_CONFIRMED, UNCERTAIN }
 
 internal data class SendAttemptReservation(
     val disposition: SendAttemptDisposition,
@@ -128,14 +128,26 @@ internal object SendAttemptPolicy {
         bodyOccurrenceBaseline: Int,
     ): SendAttemptDisposition = when (state) {
         "CONFIRMED" -> SendAttemptDisposition.ALREADY_CONFIRMED
-        "CLICKED", "UNCERTAIN" -> if (
+        "RETRY_PREPARED" -> SendAttemptDisposition.RETRY_READY
+        "CLICKED", "UNCERTAIN", "RETRY_CLICKED", "EXHAUSTED" -> if (
             bodyOccurrenceBaseline >= 0 && bodyOccurrenceCount > bodyOccurrenceBaseline
         ) {
             SendAttemptDisposition.ALREADY_CONFIRMED
         } else {
-            // Legacy attempts have no body-specific baseline and must be confirmed manually.
             SendAttemptDisposition.UNCERTAIN
         }
         else -> SendAttemptDisposition.READY
     }
+
+    fun canPrepareRetry(state: String?, bodyOccurrenceBaseline: Int): Boolean =
+        state in setOf("CLICKED", "UNCERTAIN") && bodyOccurrenceBaseline >= 0
+
+    fun stateAfterClick(state: String?): String =
+        if (state == "RETRY_PREPARED") "RETRY_CLICKED" else "CLICKED"
+
+    fun stateAfterNoClick(state: String?): String =
+        if (state == "RETRY_CLICKED") "EXHAUSTED" else "PREPARED"
+
+    fun stateAfterUnconfirmed(state: String?): String =
+        if (state == "RETRY_CLICKED") "EXHAUSTED" else "UNCERTAIN"
 }
