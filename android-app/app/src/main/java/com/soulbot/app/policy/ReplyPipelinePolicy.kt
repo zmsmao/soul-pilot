@@ -101,6 +101,9 @@ object ReplyPipelinePolicy {
         else -> null
     }
 
+    fun maxMessagesForContact(hasConversationHistory: Boolean): Int =
+        if (hasConversationHistory) MAX_REPLY_MESSAGES else 1
+
     fun shouldRetryIncompleteBatchInPlace(
         chatOpen: Boolean,
         contactStillExpected: Boolean,
