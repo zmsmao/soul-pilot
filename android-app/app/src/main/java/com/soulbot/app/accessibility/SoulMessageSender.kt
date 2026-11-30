@@ -130,6 +130,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             }
             val durablePartKey = durableSendKeys.getOrNull(i)
             val reservation = reservations.getOrNull(i)
+            var retryAuthorized = false
             if (durablePartKey != null && reservation != null) {
                 when (reservation.disposition) {
                     SendAttemptDisposition.ALREADY_CONFIRMED -> {
@@ -144,9 +145,32 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                             continue
                         }
                         if (!expectedEventIsCurrent()) return false
-                        host.memoryDatabase?.markSendAttemptUncertain(durablePartKey)
-                        RuntimeLog.record(host.context, "message send suppressed; reason=previous_click_unconfirmed; part=${i + 1}")
-                        return false
+                        if (reservation.bodyOccurrenceBaseline < 0 ||
+                            host.memoryDatabase?.prepareSendAttemptRetry(durablePartKey) != true
+                        ) {
+                            host.memoryDatabase?.markSendAttemptExhausted(durablePartKey)
+                            RuntimeLog.record(
+                                host.context,
+                                "message send stopped; reason=retry_unavailable_or_legacy_baseline; part=${i + 1}",
+                            )
+                            return false
+                        }
+                        retryAuthorized = true
+                        RuntimeLog.record(
+                            host.context,
+                            "message send retry token consumed; part=${i + 1}",
+                        )
+                    }
+                    SendAttemptDisposition.RETRY_READY -> {
+                        if (reservation.bodyOccurrenceBaseline < 0) {
+                            host.memoryDatabase?.markSendAttemptExhausted(durablePartKey)
+                            return false
+                        }
+                        if (host.outgoingOccurrenceCount(piece) > reservation.bodyOccurrenceBaseline) {
+                            host.memoryDatabase?.markSendAttemptConfirmed(durablePartKey)
+                            continue
+                        }
+                        retryAuthorized = true
                     }
                     SendAttemptDisposition.READY -> {
                         host.memoryDatabase?.updateSendAttemptBaseline(
@@ -198,6 +222,17 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             }
 
             host.sleep(500)
+            if (retryAuthorized && reservation != null &&
+                host.outgoingOccurrenceCount(piece) > reservation.bodyOccurrenceBaseline
+            ) {
+                host.findById(SoulAccessibilityIds.ID_INPUT_BOX)?.let { host.setText(it, "") }
+                if (durablePartKey != null) host.memoryDatabase?.markSendAttemptConfirmed(durablePartKey)
+                RuntimeLog.record(
+                    host.context,
+                    "message bubble confirmed during retry recheck; part=${i + 1}",
+                )
+                continue
+            }
             val beforeOutgoingCount = host.outgoingOccurrenceCount(piece)
             val beforeVisibleCount = host.visibleMessageOccurrenceCount(piece)
             val sendButton = host.findVisibleById(SoulAccessibilityIds.ID_SEND_BUTTON) ?: run {
@@ -254,8 +289,8 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                     )
                     break
                 }
-                // Only click again when the original text is still in the input box.
-                // If it has disappeared, the result is ambiguous and another click could duplicate it.
+                // Non-persisted legacy sends may retry only while the same text remains in the input.
+                // Durable sends use the single persisted retry token on the next batch invocation.
                 if (host.normalizeReply(host.textOf(host.findVisibleById(SoulAccessibilityIds.ID_INPUT_BOX))) != host.normalizeReply(piece)) break
             }
             if (!sent) {
@@ -266,7 +301,7 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
                     host.context,
                     "message send unconfirmed; attemptId=$attemptId; part=${i + 1}; durationMs=${android.os.SystemClock.elapsedRealtime() - startedAt}",
                 )
-                host.setNextStep("消息未确认发出，停止重复点击", 1500)
+                host.setNextStep("消息未确认，已用尽本条发送尝试", 1500)
                 host.sleep(1500)
                 return false
             }
