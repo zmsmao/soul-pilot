@@ -389,8 +389,8 @@ internal class SoulSquareWorkflow(private val host: SoulSquareHost) {
                     if (sent) {
                         seenDm += postKey
                         greetDb.recordGreet(name, text)
-                        host.recordAutomatedInteraction(name, listOf(text), reply, openingContext, scene = ReplyScene.SQUARE)
-                        host.recordHistory(name, text, reply)
+                        host.recordAutomatedInteraction(name, listOf(text), reply.orEmpty(), openingContext, scene = ReplyScene.SQUARE)
+                        host.recordHistory(name, text, reply.orEmpty())
                     }
                     RuntimeLog.record(
                         host.context,
