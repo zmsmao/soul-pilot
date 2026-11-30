@@ -305,6 +305,10 @@ internal class SoulMessageSender(private val host: SoulMessageSenderHost) {
             }
             if (!inputReady) return false
             if (!expectedEventIsCurrent()) {
+                // Clear only the exact draft injected by this batch; never erase unrelated user text.
+                host.findById(SoulAccessibilityIds.ID_INPUT_BOX)?.let { input ->
+                    if (host.textOf(input).trim() == piece.trim()) host.setText(input, "")
+                }
                 RuntimeLog.record(host.context, "message send rejected; reason=stale_event_after_input")
                 return false
             }

@@ -299,6 +299,14 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 }
             }
         }
+        RuntimeLog.record(
+            host.context,
+            "contact task stopped; reason=conversation_reprocess_limit_reached; contactId=$contactId",
+        )
+        if (host.isOnChat()) {
+            host.setNextStep("$name 本轮上下文重处理次数已达上限，返回列表等待队列调度")
+            host.gotoChatList()
+        }
         return PrivateChatTaskResult.RETRY
     }
 
@@ -455,6 +463,14 @@ internal class SoulPrivateChatWorkflow(private val host: SoulPrivateChatHost) {
                 seen.retryEvents(host.memoryThreadId(name), newEvents, "chat_closed_before_send")
             }
             return false
+        }
+        RuntimeLog.record(
+            host.context,
+            "conversation reply stopped; reason=reprocess_limit_reached; contactId=${DiagnosticIdentity.contactId(host.context, name)}",
+        )
+        if (host.isRunning && host.isOnChat()) {
+            host.setNextStep("本轮上下文重处理次数已达上限，返回会话列表")
+            host.gotoChatList()
         }
         return false
     }
