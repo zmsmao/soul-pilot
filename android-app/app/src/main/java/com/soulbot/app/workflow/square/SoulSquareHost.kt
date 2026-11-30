@@ -44,6 +44,7 @@ internal interface SoulSquareHost : SoulWorkflowHost {
     fun generateValidatedOpening(action: String, context: OpeningContext): String?
     fun generateValidatedOpeningMessages(action: String, context: OpeningContext): List<String>?
     fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean
+    fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker, maxMessages: Int): Boolean
     fun returnToList(): Boolean
     fun memoryThreadId(name: String): String
     fun send(
