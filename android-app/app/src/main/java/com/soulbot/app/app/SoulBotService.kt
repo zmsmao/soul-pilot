@@ -743,8 +743,11 @@ class SoulBotService : AccessibilityService() {
         running && isOnChat() && isExpectedConversation(name) &&
             (pendingIncomingVoiceBubbles().isNotEmpty() || incomingSignature(readThread()) != incomingSignature(thread))
 
-    internal fun replyToCurrentConversation(name: String, seen: ConversationSeenTracker): Boolean =
-        privateChatWorkflow.replyToCurrentConversation(name, seen)
+    internal fun replyToCurrentConversation(
+        name: String,
+        seen: ConversationSeenTracker,
+        maxMessages: Int = ReplyPipelinePolicy.MAX_REPLY_MESSAGES,
+    ): Boolean = privateChatWorkflow.replyToCurrentConversation(name, seen, maxMessages)
 
     // ===== 收到的新招呼 =====
 
