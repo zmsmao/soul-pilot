@@ -636,7 +636,7 @@ class ConversationMemoryDatabase(context: Context) :
             "CLICKED" ->
                 "CASE WHEN state='RETRY_PREPARED' THEN 'RETRY_CLICKED' ELSE 'CLICKED' END"
             "PREPARED", "UNCERTAIN" ->
-                "CASE WHEN state='RETRY_CLICKED' THEN 'EXHAUSTED' ELSE '$state' END"
+                "CASE WHEN state IN ('RETRY_PREPARED','RETRY_CLICKED') THEN 'EXHAUSTED' ELSE '$state' END"
             else -> "'$state'"
         }
         writableDatabase.execSQL(
