@@ -123,6 +123,25 @@ internal class SoulConversationContextManager(private val host: SoulConversation
         deliveryQueue.updateEvents(memoryThreadId(contactName), eventKeys, state, reason)
     }
 
+    fun retryQueueEvents(
+        contactName: String,
+        eventKeys: List<String>,
+        reason: String,
+        retryDelayOverrideMs: Long? = null,
+    ) {
+        if (eventKeys.isEmpty()) return
+        deliveryQueue.retryEvents(
+            threadId = memoryThreadId(contactName),
+            eventKeys = eventKeys,
+            error = reason,
+            maxAttempts = MessageQueuePolicy.MAX_AUTOMATIC_RETRIES,
+            retryDelayOverrideMs = retryDelayOverrideMs,
+        )
+    }
+
+    fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int =
+        deliveryQueue.maxAttemptCount(memoryThreadId(contactName), eventKeys)
+
     fun currentNativeSoulUserId(): String? {
         if (!host.isOnChat()) return null
         var node = host.findVisibleById(SoulAccessibilityIds.ID_PROFILE_NAME)

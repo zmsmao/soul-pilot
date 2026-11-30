@@ -516,6 +516,16 @@ class SoulBotService : AccessibilityService() {
         reason: String = "",
     ) = conversationContextManager.updateQueueEvents(contactName, eventKeys, state, reason)
 
+    internal fun retryQueueEvents(
+        contactName: String,
+        eventKeys: List<String>,
+        reason: String,
+        retryDelayOverrideMs: Long? = null,
+    ) = conversationContextManager.retryQueueEvents(contactName, eventKeys, reason, retryDelayOverrideMs)
+
+    internal fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int =
+        conversationContextManager.maxQueueEventAttemptCount(contactName, eventKeys)
+
 
     internal fun unseenIncomingEvents(
         contactName: String,

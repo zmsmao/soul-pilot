@@ -58,13 +58,23 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
     private fun deferQiyu(session: PendingQiyu, reason: String, status: String): Boolean {
         if (pendingQiyu !== session) return false
         session.failures++
-        if (!QiyuConversationPolicy.shouldAutoReprocess(session.failures)) {
+        val eventKeys = session.prepared?.pendingEventKeys?.takeIf { it.isNotEmpty() }
+            ?: session.pendingEventKeys
+        val persistedAttempts = if (eventKeys.isNotEmpty() && session.contactName.isNotBlank()) {
+            host.maxQueueEventAttemptCount(session.contactName, eventKeys)
+        } else 0
+        val retryAlreadyUsed = if (eventKeys.isNotEmpty()) {
+            persistedAttempts >= QiyuConversationPolicy.MAX_AUTOMATIC_REPROCESSES
+        } else {
+            !QiyuConversationPolicy.shouldAutoReprocess(session.failures)
+        }
+        if (retryAlreadyUsed) {
             val prepared = session.prepared
-            if (prepared != null && prepared.pendingEventKeys.isNotEmpty()) {
+            if (eventKeys.isNotEmpty()) {
                 host.updateQueueEvents(
                     session.contactName,
-                    prepared.pendingEventKeys,
-                    if (prepared.clickedSend) MessageQueueState.SEND_UNCERTAIN else MessageQueueState.RETRY_WAIT,
+                    eventKeys,
+                    if (prepared?.clickedSend == true) MessageQueueState.SEND_UNCERTAIN else MessageQueueState.DEAD_LETTER,
                     "qiyu_auto_reprocess_limit_reached:$reason",
                 )
             }
@@ -78,6 +88,15 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
             host.setNextStep("奇遇铃自动重处理已用完，返回会话列表")
             host.gotoChatList()
             return false
+        }
+        if (eventKeys.isNotEmpty() && session.contactName.isNotBlank()) {
+            // Release the event lease and persist the single permitted reprocessing token.
+            // A worker restart can reclaim this immediately; the next failure becomes DEAD_LETTER.
+            host.retryQueueEvents(
+                session.contactName,
+                eventKeys,
+                "qiyu_auto_retry:$reason",
+            )
         }
         val delay = QiyuConversationPolicy.retryDelayMs(session.failures)
         session.retryAt = System.currentTimeMillis() + delay
@@ -154,6 +173,7 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
         host.learnFromManualReplies(contactName, thread, ReplyScene.QIYU)
         val pendingCount = OpeningConversationRoute.pendingIncoming(thread).size
         val pendingEvents = host.unseenIncomingEvents(contactName, thread, qiyuSeen, pendingCount)
+        session.pendingEventKeys = pendingEvents.map { it.key }
         val pending = pendingEvents.map { it.text }
         if (route == OpeningConversationAction.SKIP ||
             (route == OpeningConversationAction.REPLY && pending.isEmpty())
@@ -346,6 +366,7 @@ private data class PendingQiyu(
     var failures: Int = 0,
     var retryAt: Long = 0L,
     var prepared: QiyuPreparedReply? = null,
+    var pendingEventKeys: List<String> = emptyList(),
 )
 
 private data class QiyuPreparedReply(

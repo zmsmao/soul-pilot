@@ -362,19 +362,26 @@ internal class MessageDeliveryQueue(context: Context) :
     }
 
     @Synchronized
-    fun retryEvents(threadId: String, eventKeys: List<String>, error: String, maxAttempts: Int = 5) {
+    fun retryEvents(
+        threadId: String,
+        eventKeys: List<String>,
+        error: String,
+        maxAttempts: Int = MessageQueuePolicy.MAX_AUTOMATIC_RETRIES,
+        retryDelayOverrideMs: Long? = null,
+    ) {
         if (eventKeys.isEmpty()) return
         val db = writableDatabase
         val now = System.currentTimeMillis()
         db.beginTransaction()
         try {
             eventKeys.distinct().forEach { key ->
-                val attempt = db.rawQuery("SELECT attempt_count FROM conversation_events WHERE thread_id=? AND event_key=? LIMIT 1",
-                    arrayOf(threadId, key)).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) + 1 else 1 }
-                val state = if (attempt > maxAttempts) "DEAD_LETTER" else "RETRY_WAIT"
+                val previousAttempts = db.rawQuery("SELECT attempt_count FROM conversation_events WHERE thread_id=? AND event_key=? LIMIT 1",
+                    arrayOf(threadId, key)).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+                val attempt = previousAttempts + 1
+                val state = if (MessageQueuePolicy.mayRetry(previousAttempts, maxAttempts)) "RETRY_WAIT" else "DEAD_LETTER"
                 db.update("conversation_events", ContentValues().apply {
                     put("queue_state", state); put("attempt_count", attempt)
-                    put("next_attempt_at", now + retryDelay(attempt)); put("lease_until", 0)
+                    put("next_attempt_at", now + (retryDelayOverrideMs ?: retryDelay(attempt)).coerceAtLeast(0L)); put("lease_until", 0)
                     put("batch_id", ""); put("last_error", error.take(240))
                 }, "thread_id=? AND event_key=?", arrayOf(threadId, key))
             }
@@ -386,6 +393,20 @@ internal class MessageDeliveryQueue(context: Context) :
             }, "thread_id=?", arrayOf(threadId))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+    }
+
+    @Synchronized
+    fun maxAttemptCount(threadId: String, eventKeys: List<String>): Int {
+        if (threadId.isBlank() || eventKeys.isEmpty()) return 0
+        val keys = eventKeys.distinct().filter(String::isNotBlank)
+        if (keys.isEmpty()) return 0
+        val placeholders = keys.joinToString(",") { "?" }
+        val args = arrayOf(threadId) + keys
+        return readableDatabase.rawQuery(
+            "SELECT COALESCE(MAX(attempt_count), 0) FROM conversation_events " +
+                "WHERE thread_id=? AND event_key IN ($placeholders)",
+            args,
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
     }
 
     fun markSendUncertain(threadId: String, eventKeys: List<String>, reason: String) =

@@ -376,6 +376,10 @@ internal class SoulWorkflowHostFactory(private val service: SoulBotService) {
                     state: MessageQueueState,
                     reason: String,
                 ) = service.updateQueueEvents(contactName, eventKeys, state, reason)
+                override fun retryQueueEvents(contactName: String, eventKeys: List<String>, reason: String) =
+                    service.retryQueueEvents(contactName, eventKeys, reason, 0L)
+                override fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int =
+                    service.maxQueueEventAttemptCount(contactName, eventKeys)
                 override fun visibleTitleTexts(): List<String> = service.visibleTitleTexts()
                 override fun readQiyuSignature(): String = service.readQiyuSignature()
                 override fun generateValidatedChatReply(contactName: String, thread: List<Pair<String, String>>, focusIncoming: List<String>, scene: ReplyScene): ChatReplyGenerationResult? =

@@ -32,6 +32,8 @@ internal interface SoulQiyuHost : SoulWorkflowHost {
         state: com.soulbot.app.queue.MessageQueueState,
         reason: String = "",
     )
+    fun retryQueueEvents(contactName: String, eventKeys: List<String>, reason: String)
+    fun maxQueueEventAttemptCount(contactName: String, eventKeys: List<String>): Int
     fun visibleTitleTexts(): List<String>
     fun readQiyuSignature(): String
     fun generateValidatedChatReply(contactName: String, thread: List<Pair<String, String>>, focusIncoming: List<String>, scene: ReplyScene): ChatReplyGenerationResult?
