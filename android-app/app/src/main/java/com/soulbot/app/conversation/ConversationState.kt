@@ -129,7 +129,7 @@ internal object SendAttemptPolicy {
     ): SendAttemptDisposition = when (state) {
         "CONFIRMED" -> SendAttemptDisposition.ALREADY_CONFIRMED
         "RETRY_PREPARED" -> SendAttemptDisposition.RETRY_READY
-        "CLICKED", "UNCERTAIN", "RETRY_CLICKED", "EXHAUSTED" -> if (
+        "CLICKED", "UNCERTAIN", "CLICK_REJECTED", "RETRY_CLICKED", "EXHAUSTED" -> if (
             bodyOccurrenceBaseline >= 0 && bodyOccurrenceCount > bodyOccurrenceBaseline
         ) {
             SendAttemptDisposition.ALREADY_CONFIRMED
@@ -140,13 +140,13 @@ internal object SendAttemptPolicy {
     }
 
     fun canPrepareRetry(state: String?, bodyOccurrenceBaseline: Int): Boolean =
-        state in setOf("CLICKED", "UNCERTAIN") && bodyOccurrenceBaseline >= 0
+        state in setOf("CLICKED", "UNCERTAIN", "CLICK_REJECTED") && bodyOccurrenceBaseline >= 0
 
     fun stateAfterClick(state: String?): String =
         if (state == "RETRY_PREPARED") "RETRY_CLICKED" else "CLICKED"
 
     fun stateAfterNoClick(state: String?): String =
-        if (state == "RETRY_CLICKED") "EXHAUSTED" else "PREPARED"
+        if (state == "RETRY_CLICKED") "EXHAUSTED" else "UNCERTAIN"
 
     fun stateAfterUnconfirmed(state: String?): String =
         if (state == "RETRY_CLICKED") "EXHAUSTED" else "UNCERTAIN"
