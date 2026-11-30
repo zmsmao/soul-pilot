@@ -480,6 +480,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
         }
 
         val requiresSemanticReview = ReplyPipelinePolicy.requiresSemanticReview(depth, finalCandidate.size)
+        var semanticReviewCompleted = false
         RuntimeLog.record(
             host.context,
             "reply composition prepared; bubbles=${finalCandidate.size}; " +
@@ -558,6 +559,7 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
                 )
                 return null
             }
+            semanticReviewCompleted = review != null
             RuntimeLog.record(
                 host.context,
                 "reply review completed; parsed=${review != null}; durationMs=${reviewOutcome.durationMs}; reviewerEndpoint=${reviewOutcome.endpointId}",
@@ -590,10 +592,11 @@ internal class SoulReplyGenerationEngine(private val host: SoulReplyGenerationHo
             }
         }
 
-        if (requiresSemanticReview && finalCandidate.size > 1 &&
-            (writerOutcome == null || SystemClock.elapsedRealtime() >= deadline)
-        ) {
-            RuntimeLog.record(host.context, "reply batch rejected; reason=semantic_review_unavailable; bubbles=${finalCandidate.size}")
+        if (finalCandidate.size > 1 && !semanticReviewCompleted) {
+            RuntimeLog.record(
+                host.context,
+                "reply batch rejected; reason=semantic_review_unavailable; bubbles=${finalCandidate.size}",
+            )
             return null
         }
 
