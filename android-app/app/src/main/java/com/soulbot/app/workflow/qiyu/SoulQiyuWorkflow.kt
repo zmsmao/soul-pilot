@@ -264,7 +264,7 @@ internal class SoulQiyuWorkflow(private val host: SoulQiyuHost) {
                     QiyuDraftRefresh.KEEP_OTHER_INPUT -> "incoming_changed_input_edited"
                     else -> "owned_draft_clear_failed"
                 }
-                return deferQiyu(session, reason, "奇遇铃收到新内容，旧草稿尚不能安全撤回；保留原稿等待确认")
+                return deferQiyu(session, reason, "奇遇铃收到新内容，旧草稿尚不能安全撤回；保留原稿并自动核对一次")
             }
             session.prepared = null
             return deferQiyu(session, "incoming_changed_before_send", "奇遇铃收到新内容，已撤回未发送草稿并重新准备")
